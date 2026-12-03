@@ -381,6 +381,8 @@ export function setBackground(theme, enabled) {
   initBackground();
   const name = SCENES[theme] ? theme : "space";
   state.enabled = enabled;
+  // The glass backdrop (glass.css) follows the same switch
+  document.documentElement.dataset.motion = enabled ? "on" : "off";
   if (name !== state.theme) {
     state.theme = name;
     resize();

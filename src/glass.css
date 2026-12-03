@@ -1,0 +1,291 @@
+/*
+ * Space Client — liquid glass
+ *
+ * Loaded last, over style.css and motion.css. It changes how surfaces look and
+ * move, not what is on them: every theme's colours still come from style.css,
+ * so a theme switch changes the glass too.
+ *
+ * The look, in four layers per surface:
+ *   1. a translucent body that frosts what is behind it (backdrop-filter),
+ *   2. a soft diagonal sheen, brighter at the top left where the light is,
+ *   3. a bright hairline along the top edge and a dark one along the bottom
+ *      (inset shadows: no extra elements, no pseudo-elements to collide with),
+ *   4. a wide, soft drop shadow so it floats.
+ *
+ * Behind it all, a slow aurora in the theme's two animation colours, so the
+ * glass has something to frost. Blur is the expensive part of this: it is
+ * kept to the large surfaces (sidebar, hero, cards, modals) and left off the
+ * small, many ones (rows, chips), which get the sheen and edges only.
+ */
+
+:root {
+  --glass-tint: rgba(22, 22, 28, 0.42);
+  --glass-tint-hi: rgba(34, 34, 42, 0.5);
+  --glass-edge: rgba(255, 255, 255, 0.16);
+  --glass-edge-soft: rgba(255, 255, 255, 0.07);
+  --glass-shade: rgba(0, 0, 0, 0.35);
+  --glass-blur: blur(22px) saturate(165%);
+  --glass-sheen: linear-gradient(135deg,
+      rgba(255, 255, 255, 0.10) 0%,
+      rgba(255, 255, 255, 0.03) 38%,
+      rgba(255, 255, 255, 0) 60%);
+  --glass-shadow:
+      inset 0 1px 0 var(--glass-edge),
+      inset 0 -1px 0 var(--glass-shade),
+      inset 0 0 0 1px var(--glass-edge-soft),
+      0 18px 48px -12px rgba(0, 0, 0, 0.55);
+  --glass-shadow-sm:
+      inset 0 1px 0 var(--glass-edge),
+      inset 0 0 0 1px var(--glass-edge-soft),
+      0 6px 18px -8px rgba(0, 0, 0, 0.5);
+  --spring: cubic-bezier(.22, 1.2, .36, 1);
+  --ease-out: cubic-bezier(.22, 1, .36, 1);
+  --r-lg: 20px;
+  --r-xl: 28px;
+  --r-md: 14px;
+}
+
+/* ---------------------------------------------------------------- backdrop */
+
+/* The old starfield and planet are replaced by the aurora */
+.stars, .stars2, .planet-glow { display: none !important; }
+
+body::before,
+body::after {
+  content: "";
+  position: fixed;
+  inset: -20vmax;
+  z-index: 0;
+  pointer-events: none;
+  filter: blur(60px);
+  opacity: 0.55;
+  will-change: transform;
+}
+body::before {
+  background:
+    radial-gradient(38vmax 30vmax at 18% 22%, color-mix(in srgb, var(--anim-a) 55%, transparent), transparent 70%),
+    radial-gradient(30vmax 26vmax at 82% 78%, color-mix(in srgb, var(--anim-b) 45%, transparent), transparent 70%);
+  animation: aurora-a 38s ease-in-out infinite alternate;
+}
+body::after {
+  background:
+    radial-gradient(34vmax 24vmax at 70% 18%, color-mix(in srgb, var(--accent) 22%, transparent), transparent 70%),
+    radial-gradient(28vmax 30vmax at 25% 85%, color-mix(in srgb, var(--anim-a) 30%, transparent), transparent 72%);
+  opacity: 0.35;
+  animation: aurora-b 52s ease-in-out infinite alternate;
+}
+@keyframes aurora-a {
+  0%   { transform: translate3d(0, 0, 0) rotate(0deg) scale(1); }
+  50%  { transform: translate3d(4vmax, -3vmax, 0) rotate(8deg) scale(1.08); }
+  100% { transform: translate3d(-3vmax, 4vmax, 0) rotate(-6deg) scale(1.02); }
+}
+@keyframes aurora-b {
+  0%   { transform: translate3d(0, 0, 0) rotate(0deg); }
+  100% { transform: translate3d(-5vmax, -2vmax, 0) rotate(12deg); }
+}
+
+/* --------------------------------------------------------------- the layout */
+
+/* The sidebar floats: inset from the window edge, rounded all round */
+.app {
+  padding: 12px;
+  gap: 12px;
+}
+.sidebar {
+  border: none;
+  border-radius: var(--r-xl);
+  background: var(--glass-sheen), var(--glass-tint);
+  backdrop-filter: var(--glass-blur);
+  -webkit-backdrop-filter: var(--glass-blur);
+  box-shadow: var(--glass-shadow);
+}
+.content {
+  border-radius: var(--r-xl);
+}
+
+/* --------------------------------------------------------------- surfaces */
+
+.card,
+.hero,
+.modal,
+.running-strip,
+.select-menu {
+  border: none;
+  background: var(--glass-sheen), var(--glass-tint);
+  backdrop-filter: var(--glass-blur);
+  -webkit-backdrop-filter: var(--glass-blur);
+  box-shadow: var(--glass-shadow);
+}
+.hero, .card { border-radius: var(--r-xl); }
+.modal { border-radius: 30px; }
+.modal-backdrop {
+  background: rgba(0, 0, 0, 0.45);
+  backdrop-filter: blur(14px) saturate(140%);
+  -webkit-backdrop-filter: blur(14px) saturate(140%);
+}
+.modal-backdrop:not(.hidden) .modal {
+  animation: glass-pop .38s var(--spring) both;
+}
+@keyframes glass-pop {
+  from { opacity: 0; transform: translateY(14px) scale(.96); filter: blur(6px); }
+  to   { opacity: 1; transform: none; filter: none; }
+}
+
+/* Many of these at once: sheen and edges, no blur */
+.instance-card,
+.mod-row, .server-row, .world-row, .clip-row,
+.export-tree,
+.running-item {
+  border: none !important;
+  border-radius: var(--r-lg);
+  background: var(--glass-sheen), var(--glass-tint-hi);
+  box-shadow: var(--glass-shadow-sm);
+  transition: transform .25s var(--ease-out), box-shadow .25s var(--ease-out), background-color .25s;
+}
+.instance-card:hover,
+.mod-row:hover, .server-row:hover, .world-row:hover, .clip-row:hover {
+  transform: translateY(-2px);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.22),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.09),
+    0 14px 30px -12px rgba(0, 0, 0, 0.6);
+}
+.instance-card.is-selected {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.26),
+    inset 0 0 0 1.5px color-mix(in srgb, var(--accent) 55%, transparent),
+    0 14px 34px -12px rgba(0, 0, 0, 0.6);
+}
+
+/* ---------------------------------------------------------------- sidebar */
+
+.nav-item {
+  border-radius: 14px;
+  transition: background-color .2s, color .2s, transform .25s var(--spring);
+}
+.nav-item:hover { transform: translateX(2px); }
+.nav-item.active {
+  background: linear-gradient(135deg, rgba(255, 255, 255, 0.16), rgba(255, 255, 255, 0.05));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), inset 0 0 0 1px rgba(255, 255, 255, 0.06);
+}
+.account-chip {
+  border-radius: 18px;
+  background: var(--glass-sheen), rgba(255, 255, 255, 0.04);
+  box-shadow: var(--glass-shadow-sm);
+}
+
+/* ---------------------------------------------------------------- controls */
+
+.btn {
+  border-radius: 999px;
+  border: none;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.12), rgba(255, 255, 255, 0.04));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18), inset 0 0 0 1px rgba(255, 255, 255, 0.07),
+              0 4px 14px -6px rgba(0, 0, 0, 0.5);
+  transition: transform .18s var(--spring), box-shadow .2s, background .2s, filter .2s;
+}
+.btn:hover:not(:disabled) {
+  transform: translateY(-1px);
+  filter: brightness(1.12);
+}
+.btn:active:not(:disabled) { transform: translateY(0) scale(.97); }
+.btn.primary {
+  background: linear-gradient(180deg,
+      color-mix(in srgb, var(--accent) 100%, white 10%),
+      color-mix(in srgb, var(--accent) 82%, black 8%));
+  color: var(--on-accent);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.55), inset 0 -1px 0 rgba(0, 0, 0, 0.18),
+              0 10px 26px -8px color-mix(in srgb, var(--accent) 45%, transparent);
+}
+.btn.danger {
+  background: linear-gradient(180deg, rgba(255, 107, 107, 0.28), rgba(255, 107, 107, 0.14));
+}
+
+.play-btn {
+  border-radius: 999px;
+  position: relative;
+  overflow: hidden;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.55),
+              0 16px 40px -10px color-mix(in srgb, var(--accent) 55%, transparent);
+}
+/* A light that runs across the play button now and then. ::before, because
+   motion.css keeps its glow on ::after; moved by transform, so the compositor
+   does it without repainting the button. */
+.play-btn::before {
+  content: "";
+  position: absolute;
+  top: 0; bottom: 0;
+  left: 0;
+  width: 40%;
+  pointer-events: none;
+  background: linear-gradient(100deg, transparent, rgba(255, 255, 255, 0.45), transparent);
+  transform: translateX(-160%) skewX(-18deg);
+  animation: glass-shine 5.5s var(--ease-out) 1.2s infinite;
+}
+.play-btn:disabled::before { display: none; }
+@keyframes glass-shine {
+  0%, 70% { transform: translateX(-160%) skewX(-18deg); }
+  100%    { transform: translateX(340%) skewX(-18deg); }
+}
+
+input, select, textarea {
+  border-radius: 14px !important;
+  background: rgba(255, 255, 255, 0.05) !important;
+  border: none !important;
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.35), inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+  transition: box-shadow .2s;
+}
+input:focus, select:focus, textarea:focus {
+  outline: none;
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.35),
+              inset 0 0 0 1.5px color-mix(in srgb, var(--accent) 60%, transparent),
+              0 0 0 4px color-mix(in srgb, var(--accent) 14%, transparent);
+}
+input[type="checkbox"], input[type="range"] { box-shadow: none; background: none !important; }
+
+.chip, .tab, .type-btn, .source-btn, .tag, .badge {
+  border-radius: 999px;
+  border: none;
+  background: rgba(255, 255, 255, 0.06);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.10), inset 0 0 0 1px rgba(255, 255, 255, 0.05);
+  transition: background .2s, transform .2s var(--spring);
+}
+.chip.active, .tab.active, .type-btn.active, .source-btn.active {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.22), rgba(255, 255, 255, 0.10));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.3), 0 4px 14px -6px rgba(0, 0, 0, 0.5);
+}
+.chip:active, .tab:active { transform: scale(.96); }
+
+/* ---------------------------------------------------------------- motion */
+
+.view.active {
+  animation: glass-view .45s var(--ease-out) both;
+}
+@keyframes glass-view {
+  from { opacity: 0; transform: translateY(10px); filter: blur(4px); }
+  to   { opacity: 1; transform: none; filter: none; }
+}
+
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-thumb {
+  border-radius: 999px;
+  border: 3px solid transparent;
+  background-clip: padding-box;
+  background-color: rgba(255, 255, 255, 0.16);
+}
+::-webkit-scrollbar-track { background: transparent; }
+
+/* While a game runs the launcher sits still: a moving backdrop under blurred
+   glass is repainted every frame, which is frames the game does not get */
+body.game-running::before,
+body.game-running::after,
+body.game-running .play-btn::before { animation-play-state: paused; }
+
+/* The aurora and the shine stop for people who asked for less motion */
+@media (prefers-reduced-motion: reduce) {
+  body::before, body::after, .play-btn::before { animation: none; }
+  .view.active, .modal-backdrop:not(.hidden) .modal { animation: none; }
+}
+:root[data-motion="off"] body::before,
+:root[data-motion="off"] body::after,
+:root[data-motion="off"] .play-btn::before { animation: none; }
