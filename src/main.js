@@ -1674,8 +1674,134 @@ $("btn-confirm-export").addEventListener("click", async () => {
 // ---------------- modpack import ----------------
 const PACK_EXTENSIONS = ["spc", "mrpack", "noriskpack", "nrc", "zip"];
 
+// The import dialog: what the pack holds (modpack_preview), where it goes
+// (a new instance or one the player has) and which of it.
+const pack = { path: "", preview: null, picked: new Set(), kind: "all", query: "" };
+
+function packEntriesShown() {
+  const q = pack.query.trim().toLowerCase();
+  return (pack.preview?.entries || []).filter((e) =>
+    (pack.kind === "all" || e.kind === pack.kind) && (!q || e.name.toLowerCase().includes(q))
+  );
+}
+
+function renderPackEntries() {
+  const list = $("pack-entries");
+  list.innerHTML = "";
+  for (const e of packEntriesShown()) {
+    const row = document.createElement("label");
+    row.className = "pack-entry" + (pack.picked.has(e.key) ? " on" : "");
+    const box = document.createElement("input");
+    box.type = "checkbox";
+    box.checked = pack.picked.has(e.key);
+    box.addEventListener("change", () => {
+      if (box.checked) pack.picked.add(e.key); else pack.picked.delete(e.key);
+      row.classList.toggle("on", box.checked);
+      updatePackCount();
+    });
+    const name = document.createElement("span");
+    name.className = "pack-entry-name";
+    name.textContent = e.name;
+    const kind = document.createElement("span");
+    kind.className = "pack-entry-kind";
+    kind.textContent = t("pack_kind_" + (["mod", "resourcepack", "shader"].includes(e.kind) ? e.kind : "all"))
+      + (e.bundled ? " · " + t("pack_bundled") : "");
+    row.append(box, name, kind);
+    list.append(row);
+  }
+  updatePackCount();
+}
+
+function updatePackCount() {
+  const total = pack.preview?.entries.length || 0;
+  $("pack-count").textContent = t("pack_count", { n: pack.picked.size, total });
+}
+
+function updatePackTarget() {
+  const id = $("pack-target").value;
+  const existing = !!id;
+  const p = pack.preview;
+  $("pack-settings-row").classList.toggle("hidden", !existing || !p || p.settings_files === 0);
+  $("pack-settings-label").textContent = t("pack_settings_label", { n: p?.settings_files || 0 });
+  const inst = instances.find((i) => i.id === id);
+  if (inst && p && (inst.mc_version !== p.mc_version || (p.loader !== "vanilla" && inst.loader !== p.loader))) {
+    setStatus("pack-status", t("pack_mismatch", {
+      pack: `${p.loader} ${p.mc_version}`, inst: `${inst.loader} ${inst.mc_version}`,
+    }), "error");
+  } else {
+    setStatus("pack-status", "");
+  }
+}
+
 async function importModpack(archivePath) {
-  const fileName = archivePath.split(/[\\/]/).pop();
+  pack.path = archivePath;
+  try {
+    pack.preview = await invoke("modpack_preview", { archivePath });
+  } catch (e) {
+    setStatus("global-status", String(e), "error");
+    return;
+  }
+  const p = pack.preview;
+  pack.picked = new Set(p.entries.map((e) => e.key));
+  pack.kind = "all";
+  pack.query = "";
+  $("pack-search").value = "";
+  $("pack-kinds").querySelectorAll(".chip").forEach((c) => c.classList.toggle("active", c.dataset.kind === "all"));
+  $("pack-name").textContent = p.name || archivePath.split(/[\\/]/).pop();
+  $("pack-meta").textContent = t("pack_meta", { mc: p.mc_version || "?", loader: p.loader, total: p.entries.length });
+
+  // Where it can go: a new instance, or any Java instance (a Space Client
+  // pack is a whole instance and only ever becomes a new one)
+  const target = $("pack-target");
+  target.innerHTML = "";
+  const fresh = document.createElement("option");
+  fresh.value = "";
+  fresh.textContent = t("pack_new_instance");
+  target.append(fresh);
+  if (p.selectable) {
+    for (const inst of instances.filter((i) => !["horizon", "bedrock"].includes(i.loader))) {
+      const o = document.createElement("option");
+      o.value = inst.id;
+      o.textContent = `${inst.name} (${inst.loader} ${inst.mc_version})`;
+      target.append(o);
+    }
+  }
+  target.value = "";
+  $("pack-settings").checked = false;
+  $("pack-pick").classList.toggle("hidden", !p.selectable || p.entries.length === 0);
+  $("pack-whole").classList.toggle("hidden", p.selectable);
+  updatePackTarget();
+  renderPackEntries();
+  $("pack-backdrop").classList.remove("hidden");
+}
+
+function closePackDialog() {
+  $("pack-backdrop").classList.add("hidden");
+}
+
+$("pack-target").addEventListener("change", updatePackTarget);
+$("pack-cancel").addEventListener("click", closePackDialog);
+$("pack-search").addEventListener("input", (e) => { pack.query = e.target.value; renderPackEntries(); });
+$("pack-kinds").querySelectorAll(".chip").forEach((chip) => chip.addEventListener("click", () => {
+  pack.kind = chip.dataset.kind;
+  $("pack-kinds").querySelectorAll(".chip").forEach((c) => c.classList.toggle("active", c === chip));
+  renderPackEntries();
+}));
+// "All" and "none" act on what the filter shows, so "only the shaders" is two clicks
+$("pack-all").addEventListener("click", () => { packEntriesShown().forEach((e) => pack.picked.add(e.key)); renderPackEntries(); });
+$("pack-none").addEventListener("click", () => { packEntriesShown().forEach((e) => pack.picked.delete(e.key)); renderPackEntries(); });
+
+$("pack-import").addEventListener("click", async () => {
+  const p = pack.preview;
+  if (!p) return;
+  const targetId = $("pack-target").value;
+  const everything = !p.selectable || pack.picked.size === p.entries.length;
+  if (!everything && pack.picked.size === 0 && !(targetId === "" || $("pack-settings").checked)) {
+    setStatus("pack-status", t("pack_nothing"), "error");
+    return;
+  }
+  closePackDialog();
+  const fileName = pack.path.split(/[\\/]/).pop();
   setStatus("global-status", t("import_running", { name: fileName }));
   $("progress-wrap").classList.remove("hidden");
 
@@ -1683,10 +1809,13 @@ async function importModpack(archivePath) {
     const clientModBox = $("import-client-mod");
     const cosmeticaBox = $("import-cosmetica");
     const result = await invoke("import_modpack", {
-      archivePath,
+      archivePath: pack.path,
       parentPath: "",
       installClientMod: clientModBox ? clientModBox.checked : true,
       installCosmetica: cosmeticaBox ? cosmeticaBox.checked : false,
+      targetInstance: targetId || null,
+      selected: everything ? null : [...pack.picked],
+      withSettings: $("pack-settings").checked,
     });
 
     await refreshInstances();
@@ -1697,18 +1826,22 @@ async function importModpack(archivePath) {
         t("import_partial", { name: result.instance.name }) + " " + result.note,
         "error"
       );
+    } else if (targetId) {
+      setStatus("global-status", t("pack_added", {
+        n: everything ? p.entries.length : pack.picked.size, pack: p.name, name: result.instance.name,
+      }), "success");
     } else {
       setStatus("global-status", t("import_done", { name: result.instance.name }), "success");
     }
 
-    // The pack brought its own mods, but the loader profile still has to be built.
-    await installInstance(result.instance);
+    // A new instance still needs its loader profile built; an existing one has it
+    if (!targetId) await installInstance(result.instance);
   } catch (e) {
     setStatus("global-status", String(e), "error");
   } finally {
     $("progress-wrap").classList.add("hidden");
   }
-}
+});
 
 $("btn-import-modpack").addEventListener("click", async () => {
   const selected = await open({

@@ -228,20 +228,19 @@ body::after {
   100%    { transform: translateX(340%) skewX(-18deg); }
 }
 
-input, select, textarea {
+input:not([type="checkbox"]):not([type="range"]), select, textarea {
   border-radius: 14px !important;
   background: rgba(255, 255, 255, 0.05) !important;
   border: none !important;
   box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.35), inset 0 0 0 1px rgba(255, 255, 255, 0.08);
   transition: box-shadow .2s;
 }
-input:focus, select:focus, textarea:focus {
+input:not([type="checkbox"]):not([type="range"]):focus, select:focus, textarea:focus {
   outline: none;
   box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.35),
               inset 0 0 0 1.5px color-mix(in srgb, var(--accent) 60%, transparent),
               0 0 0 4px color-mix(in srgb, var(--accent) 14%, transparent);
 }
-input[type="checkbox"], input[type="range"] { box-shadow: none; background: none !important; }
 
 .chip, .tab, .type-btn, .source-btn, .tag, .badge {
   border-radius: 999px;
@@ -289,3 +288,35 @@ body.game-running .play-btn::before { animation-play-state: paused; }
 :root[data-motion="off"] body::before,
 :root[data-motion="off"] body::after,
 :root[data-motion="off"] .play-btn::before { animation: none; }
+
+/* ---------------------------------------------------------------- modpack import */
+
+.pack-modal .subtitle { margin: -12px 0 18px; }
+#pack-settings-row { margin: -4px 0 16px; }
+.pack-tools { gap: 10px; align-items: center; margin-bottom: 10px; flex-wrap: wrap; }
+.pack-count { margin-left: auto; color: var(--text-dim); font-size: 12px; }
+.pack-entries {
+  max-height: min(42vh, 360px);
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px;
+  margin-bottom: 14px;
+  border-radius: var(--r-lg);
+  background: rgba(0, 0, 0, 0.18);
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.4), inset 0 0 0 1px rgba(255, 255, 255, 0.05);
+}
+.pack-entry {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 10px;
+  border-radius: 12px;
+  cursor: pointer;
+  transition: background .15s;
+}
+.pack-entry:hover { background: rgba(255, 255, 255, 0.05); }
+.pack-entry.on { background: rgba(255, 255, 255, 0.07); }
+.pack-entry-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pack-entry-kind { color: var(--text-dim); font-size: 11.5px; white-space: nowrap; }

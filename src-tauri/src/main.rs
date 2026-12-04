@@ -469,26 +469,43 @@ async fn update_instance(
     Ok(InstanceUpdateResult { instance, needs_reinstall })
 }
 
+/// What a modpack holds, for the import dialog: read, nothing installed.
 #[tauri::command]
+async fn modpack_preview(archive_path: String) -> Result<modpack::PackPreview, String> {
+    tauri::async_runtime::spawn_blocking(move || modpack::preview(&archive_path))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())
+}
+
+/// Imports a modpack: into a new instance, or into `target_instance`; all of
+/// it, or only the `selected` entries (PackEntry keys); with or without the
+/// pack's own settings (always with them for a new instance).
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
 async fn import_modpack(
     app: tauri::AppHandle,
     archive_path: String,
     parent_path: String,
     install_client_mod: bool,
     install_cosmetica: bool,
+    target_instance: Option<String>,
+    selected: Option<Vec<String>>,
+    with_settings: Option<bool>,
     state: State<'_, AppState>,
 ) -> Result<ImportResult, String> {
     let cfg = state.config.lock().unwrap().clone();
-    modpack::import_modpack(
-        &app,
-        &cfg,
-        archive_path,
-        parent_path,
+    let target = target_instance.filter(|t| !t.is_empty());
+    let opts = modpack::ImportOptions {
         install_client_mod,
         install_cosmetica,
-    )
-    .await
-    .map_err(|e| e.to_string())
+        with_settings: target.is_none() || with_settings.unwrap_or(false),
+        target,
+        selected: selected.map(|s| s.into_iter().collect()),
+    };
+    modpack::import_modpack(&app, &cfg, archive_path, parent_path, opts)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -1615,6 +1632,7 @@ fn main() {
             create_instance,
             update_instance,
             import_modpack,
+            modpack_preview,
             export_list,
             duplicate_instance,
             export_instance,
