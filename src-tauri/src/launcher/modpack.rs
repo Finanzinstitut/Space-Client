@@ -19,11 +19,214 @@ pub struct ImportResult {
 }
 
 /// Per-import choices the user made in the UI.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Default)]
 pub struct ImportOptions {
     pub install_client_mod: bool,
     pub install_cosmetica: bool,
+    /// An existing instance to add the pack to, by id; None makes a new one.
+    pub target: Option<String>,
+    /// The entries (PackEntry::key) to take; None takes everything.
+    pub selected: Option<std::collections::HashSet<String>>,
+    /// Whether the pack's own settings come along: its config files, options
+    /// and everything else in the overrides that is not a mod, resource pack
+    /// or shader. Always on for a new instance made from the pack.
+    pub with_settings: bool,
 }
+
+impl ImportOptions {
+    /// Whether the entry with this key was chosen.
+    fn wants(&self, key: &str) -> bool {
+        self.selected.as_ref().is_none_or(|s| s.contains(key))
+    }
+}
+
+/// One thing in a pack the player can take or leave.
+#[derive(Debug, Serialize, Clone)]
+pub struct PackEntry {
+    /// What import_modpack's selection names it by.
+    pub key: String,
+    pub name: String,
+    /// mod, resourcepack, shader or other.
+    pub kind: String,
+    /// Bundled in the pack's own files rather than downloaded.
+    pub bundled: bool,
+}
+
+/// What a pack holds, read without installing anything.
+#[derive(Debug, Serialize, Clone)]
+pub struct PackPreview {
+    /// modrinth, curseforge, norisk or spc.
+    pub format: String,
+    pub name: String,
+    pub mc_version: String,
+    pub loader: String,
+    pub loader_version: String,
+    pub entries: Vec<PackEntry>,
+    /// Files beyond mods, resource packs and shaders: configs, options.
+    pub settings_files: u32,
+    /// False where the pack can only be taken whole (a Space Client .spc).
+    pub selectable: bool,
+}
+
+/// The content folder a path inside a pack's files lands in, if any.
+fn content_kind(rel: &str) -> Option<&'static str> {
+    let rel = rel.replace('\\', "/");
+    if rel.starts_with("mods/") { Some("mod") }
+    else if rel.starts_with("resourcepacks/") { Some("resourcepack") }
+    else if rel.starts_with("shaderpacks/") { Some("shader") }
+    else { None }
+}
+
+/// The new instance a pack makes, or the existing one it is added to.
+/// Adding to an instance of another Minecraft version or loader is allowed -
+/// the player chose it - but said in the note, since the mods may not load.
+#[allow(clippy::too_many_arguments)]
+fn target_instance(
+    cfg: &LauncherConfig,
+    opts: &ImportOptions,
+    name: String,
+    mc_version: String,
+    loader: String,
+    loader_version: String,
+    ram_mb: u32,
+    parent_path: String,
+    note: &mut String,
+) -> anyhow::Result<(Instance, bool)> {
+    if let Some(id) = &opts.target {
+        let inst = instance::get(id).ok_or_else(|| anyhow::anyhow!("The chosen instance no longer exists."))?;
+        if inst.mc_version != mc_version || (inst.loader != loader && loader != "vanilla") {
+            note.push_str(&format!(
+                "The pack is for {} {} and {} is {} {}: some mods may not load. ",
+                loader, mc_version, inst.name, inst.loader, inst.mc_version
+            ));
+        }
+        return Ok((inst, false));
+    }
+    let inst = instance::create(cfg, name, mc_version, loader, loader_version, ram_mb, parent_path,
+        opts.install_client_mod)?;
+    Ok((inst, true))
+}
+
+/// Adds manifest entries to an instance's own, replacing any for the same file.
+fn merge_manifest(inst: &Instance, entries: &[crate::launcher::mods::InstalledMod]) {
+    let mut all = crate::launcher::mods::load_manifest(inst);
+    all.retain(|m| !entries.iter().any(|e| e.filename == m.filename
+        || (!e.project_id.is_empty() && e.project_id == m.project_id)));
+    all.extend(entries.iter().cloned());
+    crate::launcher::mods::write_manifest(inst, &all).ok();
+}
+
+/// Reads a pack and says what is in it, installing nothing.
+pub fn preview(archive_path: &str) -> anyhow::Result<PackPreview> {
+    let file = std::fs::File::open(archive_path)?;
+    let mut archive = zip::ZipArchive::new(file)
+        .map_err(|_| anyhow::anyhow!("This file is not a readable archive."))?;
+
+    // Content bundled in the overrides, and how many other files come along
+    let overrides_of = |archive: &mut zip::ZipArchive<std::fs::File>, prefixes: &[&str]| {
+        let mut entries = Vec::new();
+        let mut settings = 0u32;
+        for i in 0..archive.len() {
+            let Ok(entry) = archive.by_index(i) else { continue };
+            let name = entry.name().to_string();
+            if name.ends_with('/') || entry.is_dir() { continue; }
+            let Some(prefix) = prefixes.iter().find(|p| name.starts_with(**p)) else { continue };
+            let rel = name[prefix.len()..].to_string();
+            if rel.is_empty() { continue; }
+            match content_kind(&rel) {
+                Some(kind) => entries.push(PackEntry {
+                    key: format!("ovr:{rel}"),
+                    name: rel.rsplit('/').next().unwrap_or(&rel).to_string(),
+                    kind: kind.into(),
+                    bundled: true,
+                }),
+                None => settings += 1,
+            }
+        }
+        (entries, settings)
+    };
+
+    if archive.by_name(crate::launcher::export::SPC_INDEX).is_ok() {
+        let raw = read_zip_entry(&mut archive, crate::launcher::export::SPC_INDEX).unwrap_or_default();
+        let index: serde_json::Value = serde_json::from_slice(&raw).unwrap_or_default();
+        let s = |k: &str| index.get(k).and_then(|v| v.as_str()).unwrap_or_default().to_string();
+        return Ok(PackPreview {
+            format: "spc".into(), name: s("name"), mc_version: s("mc_version"), loader: s("loader"),
+            loader_version: s("loader_version"), entries: vec![], settings_files: 0, selectable: false,
+        });
+    }
+
+    if let Some(raw) = read_zip_entry(&mut archive, "modrinth.index.json") {
+        let index: serde_json::Value = serde_json::from_slice(&raw)?;
+        let deps = index.get("dependencies").cloned().unwrap_or(serde_json::Value::Null);
+        let (loader, loader_version) = loader_from_mrpack(&deps);
+        let mut entries: Vec<PackEntry> = index.get("files").and_then(|v| v.as_array()).into_iter().flatten()
+            .filter(|f| f.pointer("/env/client").and_then(|v| v.as_str()) != Some("unsupported"))
+            .filter_map(|f| {
+                let path = f.get("path")?.as_str()?.to_string();
+                Some(PackEntry {
+                    key: format!("file:{path}"),
+                    name: path.rsplit('/').next().unwrap_or(&path).to_string(),
+                    kind: content_kind(&path).unwrap_or("other").into(),
+                    bundled: false,
+                })
+            })
+            .collect();
+        let (bundled, settings) = overrides_of(&mut archive, &["overrides/", "client-overrides/"]);
+        entries.extend(bundled);
+        return Ok(PackPreview {
+            format: "modrinth".into(),
+            name: index.get("name").and_then(|v| v.as_str()).unwrap_or("Imported pack").into(),
+            mc_version: deps.get("minecraft").and_then(|v| v.as_str()).unwrap_or_default().into(),
+            loader, loader_version, entries, settings_files: settings, selectable: true,
+        });
+    }
+
+    if let Some(raw) = read_zip_entry(&mut archive, "profile.json") {
+        let profile: serde_json::Value = serde_json::from_slice(&raw)?;
+        let s = |k: &str| profile.get(k).and_then(|v| v.as_str()).unwrap_or_default().to_string();
+        let mut entries: Vec<PackEntry> = profile.get("mods").and_then(|v| v.as_array()).into_iter().flatten()
+            .filter_map(|m| {
+                let file = m.pointer("/source/file_name")?.as_str()?.to_string();
+                let name = m.get("display_name").and_then(|v| v.as_str()).unwrap_or(&file).to_string();
+                Some(PackEntry {
+                    key: format!("nr:{file}"),
+                    name,
+                    kind: if file.ends_with(".jar") { "mod".into() } else { "resourcepack".into() },
+                    bundled: false,
+                })
+            })
+            .collect();
+        let (bundled, settings) = overrides_of(&mut archive, &["overrides/"]);
+        entries.extend(bundled);
+        return Ok(PackPreview {
+            format: "norisk".into(), name: s("name"), mc_version: s("game_version"),
+            loader: if s("loader").is_empty() { "vanilla".into() } else { s("loader") },
+            loader_version: s("loader_version"), entries, settings_files: settings, selectable: true,
+        });
+    }
+
+    if let Some(raw) = read_zip_entry(&mut archive, "manifest.json") {
+        let manifest: serde_json::Value = serde_json::from_slice(&raw)?;
+        let loader_id = manifest.pointer("/minecraft/modLoaders").and_then(|v| v.as_array())
+            .and_then(|a| a.iter().find(|l| l.get("primary").and_then(|p| p.as_bool()).unwrap_or(false)).or_else(|| a.first()))
+            .and_then(|l| l.get("id")).and_then(|v| v.as_str()).unwrap_or("").to_string();
+        let (loader, loader_version) = loader_from_curseforge(&loader_id);
+        let overrides = format!("{}/", manifest.get("overrides").and_then(|v| v.as_str()).unwrap_or("overrides"));
+        let (bundled, settings) = overrides_of(&mut archive, &[overrides.as_str()]);
+        // The listed mods need the CurseForge API to download (see
+        // import_curseforge): only what the pack bundles can be chosen
+        return Ok(PackPreview {
+            format: "curseforge".into(),
+            name: manifest.get("name").and_then(|v| v.as_str()).unwrap_or("Imported pack").into(),
+            mc_version: manifest.pointer("/minecraft/version").and_then(|v| v.as_str()).unwrap_or_default().into(),
+            loader, loader_version, entries: bundled, settings_files: settings, selectable: true,
+        });
+    }
+
+    anyhow::bail!("Unrecognised modpack. Expected a Space Client .spc, a Modrinth .mrpack, a NoRisk .noriskpack/.nrc, or a CurseForge .zip with a manifest.json.")
+}
+
 
 fn http() -> anyhow::Result<reqwest::Client> {
     Ok(reqwest::Client::builder()
@@ -61,6 +264,20 @@ fn extract_overrides(
     game_dir: &Path,
     prefixes: &[&str],
 ) -> anyhow::Result<u32> {
+    extract_overrides_chosen(archive, game_dir, prefixes, &ImportOptions {
+        with_settings: true,
+        ..Default::default()
+    })
+}
+
+/// The same, keeping only what the player chose: bundled mods, resource
+/// packs and shaders by their entry, everything else with the settings.
+fn extract_overrides_chosen(
+    archive: &mut zip::ZipArchive<std::fs::File>,
+    game_dir: &Path,
+    prefixes: &[&str],
+    opts: &ImportOptions,
+) -> anyhow::Result<u32> {
     let mut count = 0;
     for i in 0..archive.len() {
         let mut entry = archive.by_index(i)?;
@@ -78,6 +295,13 @@ fn extract_overrides(
         };
         let rel = &name[prefix.len()..];
         if rel.is_empty() {
+            continue;
+        }
+        let taken = match content_kind(rel) {
+            Some(_) => opts.wants(&format!("ovr:{rel}")),
+            None => opts.with_settings,
+        };
+        if !taken {
             continue;
         }
         let Some(rel_path) = safe_relative(rel) else {
@@ -313,8 +537,7 @@ pub async fn import_modpack(
     cfg: &LauncherConfig,
     archive_path: String,
     parent_path: String,
-    install_client_mod: bool,
-    install_cosmetica: bool,
+    opts: ImportOptions,
 ) -> anyhow::Result<ImportResult> {
     let path = PathBuf::from(&archive_path);
     if !path.exists() {
@@ -348,9 +571,10 @@ pub async fn import_modpack(
     let has_norisk = archive.by_name("profile.json").is_ok();
     let has_spc = archive.by_name(crate::launcher::export::SPC_INDEX).is_ok();
 
-    let opts = ImportOptions { install_client_mod, install_cosmetica };
-
     match ext.as_str() {
+        _ if has_spc && opts.target.is_some() => anyhow::bail!(
+            "A Space Client pack is a whole instance and can only be imported as a new one."
+        ),
         _ if has_spc => import_spc(app, cfg, &mut archive, parent_path, opts).await,
         _ if has_modrinth => import_modrinth(app, cfg, &mut archive, parent_path, opts).await,
         _ if has_norisk => import_norisk(app, cfg, &mut archive, parent_path, opts).await,
@@ -469,33 +693,32 @@ async fn import_modrinth(
         .to_string();
     let (loader, loader_version) = loader_from_mrpack(&deps);
 
-    let inst = instance::create(
-        cfg,
-        name,
-        mc_version,
-        loader,
-        loader_version,
-        cfg.max_ram_mb,
-        parent_path,
-        opts.install_client_mod,
-    )?;
+    let mut note = String::new();
+    let (inst, _new) = target_instance(cfg, &opts, name, mc_version, loader, loader_version,
+        cfg.max_ram_mb, parent_path, &mut note)?;
 
     let game_dir = inst.game_dir();
     std::fs::create_dir_all(&game_dir)?;
 
     // Overrides first, so pack files can replace them if they overlap.
-    extract_overrides(archive, &game_dir, &["overrides/", "client-overrides/"])?;
+    extract_overrides_chosen(archive, &game_dir, &["overrides/", "client-overrides/"], &opts)?;
 
     let empty = vec![];
-    let files = index.get("files").and_then(|v| v.as_array()).unwrap_or(&empty);
-    let (skipped, entries) = download_mrpack_files(app, &game_dir, files).await;
+    let files: Vec<serde_json::Value> = index.get("files").and_then(|v| v.as_array()).unwrap_or(&empty)
+        .iter()
+        .filter(|f| {
+            let path = f.get("path").and_then(|v| v.as_str()).unwrap_or_default();
+            opts.wants(&format!("file:{path}"))
+        })
+        .cloned()
+        .collect();
+    let (skipped, entries) = download_mrpack_files(app, &game_dir, &files).await;
 
     // Register what landed. The ids come out of the CDN links, so an imported
     // pack is a first-class citizen: update checks, icons, repair and removal
     // all work on it.
-    crate::launcher::mods::write_manifest(&inst, &entries).ok();
+    merge_manifest(&inst, &entries);
 
-    let mut note = String::new();
     if !skipped.is_empty() {
         note.push_str(&format!("{} file(s) could not be downloaded. ", skipped.len()));
     }
@@ -548,16 +771,9 @@ async fn import_curseforge(
         .to_string();
     let (loader, loader_version) = loader_from_curseforge(&loader_id);
 
-    let inst = instance::create(
-        cfg,
-        name,
-        mc_version,
-        loader,
-        loader_version,
-        cfg.max_ram_mb,
-        parent_path,
-        opts.install_client_mod,
-    )?;
+    let mut note = String::new();
+    let (inst, _new) = target_instance(cfg, &opts, name, mc_version, loader, loader_version,
+        cfg.max_ram_mb, parent_path, &mut note)?;
 
     let game_dir = inst.game_dir();
     std::fs::create_dir_all(&game_dir)?;
@@ -569,7 +785,7 @@ async fn import_curseforge(
         .unwrap_or("overrides")
         .to_string();
     let prefix = format!("{}/", overrides_name);
-    extract_overrides(archive, &game_dir, &[prefix.as_str()])?;
+    extract_overrides_chosen(archive, &game_dir, &[prefix.as_str()], &opts)?;
 
     // The mod list only contains numeric project/file ids. Turning those into
     // download URLs requires the CurseForge API, which needs a personal key we
@@ -591,7 +807,6 @@ async fn import_curseforge(
         })
         .unwrap_or_default();
 
-    let mut note = String::new();
     if !skipped.is_empty() {
         note.push_str(&format!(
             "Config files and overrides were imported, but the {} mod(s) listed in the manifest need the CurseForge API, which requires a personal API key. Add them manually or via the Modrinth browser for now. ",
@@ -655,23 +870,24 @@ async fn import_norisk(
         .map(|m| m as u32)
         .unwrap_or(cfg.max_ram_mb);
 
-    let inst = instance::create(
-        cfg,
-        name,
-        mc_version,
-        loader,
-        loader_version,
-        ram_mb,
-        parent_path,
-        opts.install_client_mod,
-    )?;
+    let mut early_note = String::new();
+    let (inst, new_instance) = target_instance(cfg, &opts, name, mc_version, loader, loader_version,
+        ram_mb, parent_path, &mut early_note)?;
 
     let game_dir = inst.game_dir();
     std::fs::create_dir_all(&game_dir)?;
-    extract_overrides(archive, &game_dir, &["overrides/"])?;
+    extract_overrides_chosen(archive, &game_dir, &["overrides/"], &opts)?;
 
     let empty = vec![];
-    let mods = profile.get("mods").and_then(|v| v.as_array()).unwrap_or(&empty);
+    let chosen: Vec<serde_json::Value> = profile.get("mods").and_then(|v| v.as_array()).unwrap_or(&empty)
+        .iter()
+        .filter(|m| {
+            let file = m.pointer("/source/file_name").and_then(|v| v.as_str()).unwrap_or_default();
+            opts.wants(&format!("nr:{file}"))
+        })
+        .cloned()
+        .collect();
+    let mods = &chosen;
 
     // One bulk lookup tells us which folder each project belongs in.
     let project_ids: Vec<String> = mods
@@ -799,16 +1015,21 @@ async fn import_norisk(
 
     // Register everything so imported packs join the normal update checks.
     let entries = installed.lock().unwrap().clone();
-    crate::launcher::mods::write_manifest(&inst, &entries).ok();
+    merge_manifest(&inst, &entries);
 
     // Packs pin exact versions, which are often not the ones this Minecraft
     // version and loader need - that is what makes Fabric refuse to start.
     // Repairing straight after the import puts every mod on a version that
-    // actually fits, and parks the ones with no fit at all.
-    let repair = crate::launcher::mods::repair_instance(app, inst.id.clone()).await;
+    // actually fits, and parks the ones with no fit at all. Only for a new
+    // instance: in one the player already has, it would move their own mods too.
+    let repair = if new_instance {
+        crate::launcher::mods::repair_instance(app, inst.id.clone()).await
+    } else {
+        Err(anyhow::anyhow!("not repaired"))
+    };
 
     let mut skipped = skipped.lock().unwrap().clone();
-    let mut note = String::new();
+    let mut note = early_note;
     if !skipped.is_empty() {
         note.push_str(&format!("{} item(s) could not be downloaded. ", skipped.len()));
     }
@@ -893,4 +1114,90 @@ async fn fetch_project_types(ids: &[String]) -> std::collections::HashMap<String
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+
+    /// A small .mrpack: two downloaded files (one server-only), and overrides
+    /// holding a bundled mod, a shader and a config file.
+    fn sample_pack(dir: &Path) -> PathBuf {
+        let path = dir.join("sample.mrpack");
+        let file = std::fs::File::create(&path).unwrap();
+        let mut zip = zip::ZipWriter::new(file);
+        let opts = zip::write::FileOptions::default();
+        let index = serde_json::json!({
+            "formatVersion": 1, "game": "minecraft", "name": "Sample Pack",
+            "dependencies": { "minecraft": "26.3", "fabric-loader": "0.19.5" },
+            "files": [
+                { "path": "mods/sodium.jar", "downloads": ["https://cdn.modrinth.com/data/AAA/versions/BBB/sodium.jar"] },
+                { "path": "mods/server-only.jar", "env": { "client": "unsupported" }, "downloads": ["x"] },
+                { "path": "resourcepacks/faithful.zip", "downloads": ["https://cdn.modrinth.com/data/CCC/versions/DDD/faithful.zip"] }
+            ]
+        });
+        zip.start_file("modrinth.index.json", opts).unwrap();
+        zip.write_all(index.to_string().as_bytes()).unwrap();
+        for (name, body) in [
+            ("overrides/mods/bundled.jar", "jar"),
+            ("overrides/shaderpacks/complementary.zip", "shader"),
+            ("overrides/config/sodium.json", "{}"),
+        ] {
+            zip.start_file(name, opts).unwrap();
+            zip.write_all(body.as_bytes()).unwrap();
+        }
+        zip.finish().unwrap();
+        path
+    }
+
+    #[test]
+    fn preview_lists_what_a_pack_holds() {
+        let dir = std::env::temp_dir().join(format!("sc-pack-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = preview(sample_pack(&dir).to_str().unwrap()).unwrap();
+        assert_eq!(p.format, "modrinth");
+        assert_eq!(p.name, "Sample Pack");
+        assert_eq!((p.mc_version.as_str(), p.loader.as_str()), ("26.3", "fabric"));
+        assert!(p.selectable);
+        let keys: Vec<&str> = p.entries.iter().map(|e| e.key.as_str()).collect();
+        assert_eq!(keys, [
+            "file:mods/sodium.jar",
+            "file:resourcepacks/faithful.zip",
+            "ovr:mods/bundled.jar",
+            "ovr:shaderpacks/complementary.zip",
+        ]);
+        let kinds: Vec<&str> = p.entries.iter().map(|e| e.kind.as_str()).collect();
+        assert_eq!(kinds, ["mod", "resourcepack", "mod", "shader"]);
+        assert_eq!(p.settings_files, 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn only_chosen_overrides_are_unpacked() {
+        let dir = std::env::temp_dir().join(format!("sc-pack-{}", uuid::Uuid::new_v4()));
+        let game = dir.join("game");
+        std::fs::create_dir_all(&game).unwrap();
+        let path = sample_pack(&dir);
+        let mut archive = zip::ZipArchive::new(std::fs::File::open(&path).unwrap()).unwrap();
+
+        // The shader only, without the pack's settings
+        let opts = ImportOptions {
+            selected: Some(["ovr:shaderpacks/complementary.zip".to_string()].into_iter().collect()),
+            with_settings: false,
+            ..Default::default()
+        };
+        let n = extract_overrides_chosen(&mut archive, &game, &["overrides/"], &opts).unwrap();
+        assert_eq!(n, 1);
+        assert!(game.join("shaderpacks/complementary.zip").exists());
+        assert!(!game.join("mods/bundled.jar").exists());
+        assert!(!game.join("config/sodium.json").exists());
+
+        // Everything, settings included
+        let all = ImportOptions { with_settings: true, ..Default::default() };
+        let n = extract_overrides_chosen(&mut archive, &game, &["overrides/"], &all).unwrap();
+        assert_eq!(n, 3);
+        assert!(game.join("config/sodium.json").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

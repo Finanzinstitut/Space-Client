@@ -783,6 +783,52 @@
   </div>
 
   <!-- CREATE INSTANCE MODAL -->
+  <!--
+    Modpack import: what is in the pack, where it goes, and which of it.
+    Filled in from modpack_preview before anything is installed.
+  -->
+  <div id="pack-backdrop" class="modal-backdrop hidden">
+    <div class="modal modal-wide pack-modal">
+      <h2 id="pack-name"></h2>
+      <div id="pack-meta" class="subtitle"></div>
+
+      <div class="field">
+        <label data-i18n="pack_target"></label>
+        <select id="pack-target"></select>
+      </div>
+      <label id="pack-settings-row" class="check-row hidden">
+        <input id="pack-settings" type="checkbox" />
+        <span id="pack-settings-label"></span>
+      </label>
+
+      <div id="pack-pick" class="pack-pick">
+        <div class="row pack-tools">
+          <div class="chip-row" id="pack-kinds">
+            <button class="chip active" data-kind="all" data-i18n="pack_kind_all"></button>
+            <button class="chip" data-kind="mod" data-i18n="pack_kind_mod"></button>
+            <button class="chip" data-kind="resourcepack" data-i18n="pack_kind_resourcepack"></button>
+            <button class="chip" data-kind="shader" data-i18n="pack_kind_shader"></button>
+          </div>
+          <input id="pack-search" class="grow" type="text" data-i18n-ph="pack_search" />
+        </div>
+        <div class="row pack-tools">
+          <button id="pack-all" class="btn small secondary" data-i18n="pack_select_all"></button>
+          <button id="pack-none" class="btn small secondary" data-i18n="pack_select_none"></button>
+          <span id="pack-count" class="pack-count"></span>
+        </div>
+        <div id="pack-entries" class="pack-entries"></div>
+      </div>
+      <div id="pack-whole" class="hint hidden" data-i18n="pack_whole"></div>
+
+      <div id="pack-status" class="status-line"></div>
+      <div class="row actions">
+        <div class="grow"></div>
+        <button id="pack-cancel" class="btn secondary" data-i18n="btn_cancel"></button>
+        <button id="pack-import" class="btn primary" data-i18n="pack_import"></button>
+      </div>
+    </div>
+  </div>
+
   <div id="modal-backdrop" class="modal-backdrop hidden">
     <div class="modal">
       <h2 data-i18n="create_title"></h2>
