@@ -1402,6 +1402,17 @@ const killedByUser = new Set();
 // Said wherever you are, not only with the console open: a game that just
 // vanished - minimised, say, and never came back - otherwise leaves nothing
 // behind but a closed window and no idea what to send anyone.
+// A start asked for from inside the game (the mod's Accounts screen)
+listen("ingame-launch", async (event) => {
+  const { name, error } = event.payload || {};
+  if (error) {
+    setStatus("global-status", t("ingame_launch_failed", { name: name || "?", error }), "error");
+  } else {
+    setStatus("global-status", t("ingame_launch_done", { name: name || "?" }), "success");
+  }
+  await refreshRunning();
+});
+
 listen("game://exit", (event) => {
   const p = event.payload;
   // The source may just have handed its settings to the shared folder

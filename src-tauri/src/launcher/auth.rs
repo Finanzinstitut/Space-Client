@@ -501,6 +501,31 @@ pub async fn current_account() -> anyhow::Result<Account> {
     Ok(account)
 }
 
+/// A signed-in account by its UUID, refreshed if its token ran out - for
+/// starting a game as an account other than the active one (a start asked
+/// for from inside the game). Which account is active stays as it was.
+pub async fn account_for(uuid: &str) -> anyhow::Result<Account> {
+    let store = AccountStore::load();
+    let active = store.active_uuid.clone();
+    let account = store
+        .accounts
+        .iter()
+        .find(|a| a.uuid == uuid)
+        .cloned()
+        .ok_or_else(|| anyhow::anyhow!("That account is not signed in to the launcher any more."))?;
+    if account.offline || !account.is_expired() {
+        return Ok(account);
+    }
+    let fresh = refresh_account(&account).await?;
+    // Refreshing saves the account as the active one; the player's choice stays
+    let mut store = AccountStore::load();
+    if store.active_uuid != active {
+        store.active_uuid = active;
+        store.save().ok();
+    }
+    Ok(fresh)
+}
+
 #[cfg(test)]
 mod store_tests {
     use super::*;
