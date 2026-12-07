@@ -16,7 +16,7 @@ use launcher::update::{self, UpdateInfo};
 use serde::Serialize;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
-use tauri::{Emitter, State};
+use tauri::{Emitter, Manager, State};
 
 struct AppState {
     config: Mutex<LauncherConfig>,
@@ -853,12 +853,20 @@ async fn update_client_mod(
 async fn launch_instance(
     app: tauri::AppHandle,
     id: String,
+    // An account other than the active one, by UUID: a start asked for from
+    // inside the game (launch_requests). None plays as the active account.
+    account: Option<String>,
     state: State<'_, AppState>,
 ) -> Result<(), String> {
     // Signing in is mandatory - no offline fallback.
-    let account = auth::current_account()
-        .await
-        .map_err(|e| format!("Please sign in with Microsoft first. ({})", e))?;
+    let account = match account.filter(|a| !a.is_empty()) {
+        Some(uuid) => auth::account_for(&uuid)
+            .await
+            .map_err(|e| format!("That account could not be used: {}", e))?,
+        None => auth::current_account()
+            .await
+            .map_err(|e| format!("Please sign in with Microsoft first. ({})", e))?,
+    };
 
     let cfg = state.config.lock().unwrap().clone();
     let inst = instance::get(&id).ok_or_else(|| "Instance not found".to_string())?;
@@ -1726,6 +1734,34 @@ fn main() {
                         });
                     }
                     tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+                }
+            });
+
+            // Starts asked for from inside the game: an instance as a chosen
+            // account (launcher/launch_requests.rs). The window hears of each
+            // so its play button and running list follow.
+            let handle = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                loop {
+                    let requests = tauri::async_runtime::spawn_blocking(launcher::launch_requests::take)
+                        .await
+                        .unwrap_or_default();
+                    for request in requests {
+                        let name = instance::get(&request.instance).map(|i| i.name).unwrap_or_default();
+                        let result = launch_instance(
+                            handle.clone(),
+                            request.instance.clone(),
+                            Some(request.account.clone()),
+                            handle.state::<AppState>(),
+                        )
+                        .await;
+                        let _ = handle.emit("ingame-launch", serde_json::json!({
+                            "instance": request.instance,
+                            "name": name,
+                            "error": result.err(),
+                        }));
+                    }
+                    tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
                 }
             });
             Ok(())

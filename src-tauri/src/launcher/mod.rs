@@ -14,6 +14,7 @@ pub mod export;
 pub mod instance;
 pub mod java;
 pub mod launch;
+pub mod launch_requests;
 pub mod loader;
 pub mod manifest;
 pub mod modpack;
