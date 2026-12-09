@@ -343,8 +343,6 @@ function setStatus(el, msg, kind = "") {
 function renderInstances() {
   const list = $("instance-list");
   list.innerHTML = "";
-  // Filled below, then handed to stagger at the end so the cards arrive in
-  // order rather than all at once the moment the list is replaced
 
   if (instances.length === 0) {
     const empty = document.createElement("p");
@@ -357,116 +355,34 @@ function renderInstances() {
   sortedInstances().forEach((inst) => {
     const card = document.createElement("div");
     card.className = "instance-card";
-    // So the hero above can mark whichever row it is pointing at
+    // So the hero can mark whichever tile it is pointing at
     card.dataset.instanceId = inst.id;
 
     const installed = !!inst.version_id && inst.version_id.length > 0 && inst.installed !== false;
-    const loaderLabel =
-      inst.loader === "vanilla"
-        ? "Vanilla"
-        : inst.loader.charAt(0).toUpperCase() + inst.loader.slice(1);
 
-    // Structure only. The name and path were already set as text below, but
-    // the version, loader and memory were interpolated straight into markup -
-    // and those come out of an instance file, which is a thing on disk that
-    // anything can write to. Same treatment for all of them.
+    // Structure only; every value from the instance file goes in as text,
+    // since that file is something anything on disk can write to
     card.innerHTML = `
-      <div class="instance-main">
-        <div class="instance-orb"></div>
-        <div>
-          <div class="instance-name"></div>
-          <div class="instance-meta">
-            <span class="tag tag-version"></span>
-            <span class="tag tag-loader"></span>
-            <span class="tag tag-ram"></span>
-          </div>
-          <div class="instance-path"></div>
-        </div>
+      <div class="instance-top">
+        <div class="instance-badge"></div>
+        <button class="instance-more icon-btn" type="button"></button>
+      </div>
+      <div class="instance-name"></div>
+      <div class="instance-meta">
+        <span class="tag tag-version"></span>
+        <span class="tag tag-loader"></span>
+        <span class="tag tag-ram"></span>
       </div>
       <div class="instance-actions"></div>
     `;
+    card.querySelector(".instance-badge").textContent = (inst.name || "?").trim().charAt(0).toUpperCase();
+    card.querySelector(".instance-badge").dataset.loader = inst.loader;
     card.querySelector(".tag-version").textContent = inst.mc_version;
-    card.querySelector(".tag-loader").textContent = loaderLabel;
+    card.querySelector(".tag-loader").textContent = loaderName(inst.loader);
     card.querySelector(".tag-ram").textContent = inst.ram_mb + " MB";
     card.querySelector(".instance-name").textContent = inst.name;
-    card.querySelector(".instance-path").textContent = inst.path;
+    card.title = inst.path;
 
-    const actions = card.querySelector(".instance-actions");
-
-    const editBtn = document.createElement("button");
-    editBtn.className = "btn icon-btn small";
-    editBtn.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" width="15" height="15"><path d="M12.5 5.6 4 14.1V19h4.9l8.5-8.5"/><path d="M15.1 3 21 8.9"/></svg>';
-    editBtn.title = t("btn_edit");
-    editBtn.onclick = () => openEditModal(inst);
-
-    const playBtn = document.createElement("button");
-    playBtn.className = "btn primary small";
-    playBtn.textContent = t("btn_play");
-    playBtn.onclick = () => launchInstance(inst);
-    actions.appendChild(playBtn);
-
-    // Two different wishes, and the last version collapsed them into one: the
-    // button was hidden for anything already installed, which is exactly the
-    // case where somebody wants the newest companion mod. An instance that was
-    // never built gets Install; a built one gets the mod on its own, without
-    // the version, libraries and loader a reinstall would fetch again.
-    const canHaveMod =
-      inst.install_client_mod !== false &&
-      ["fabric", "quilt", "horizon"].includes(inst.loader);
-    if (!installed) {
-      const installBtn = document.createElement("button");
-      installBtn.className = "btn secondary small";
-      installBtn.textContent = t("btn_install");
-      installBtn.onclick = () => installInstance(inst);
-      actions.appendChild(installBtn);
-    } else if (canHaveMod) {
-      const modBtn = document.createElement("button");
-      modBtn.className = "btn secondary small";
-      modBtn.textContent = t("btn_update_mod");
-      modBtn.title = t("update_mod_hint");
-      modBtn.onclick = () => updateClientMod(inst);
-      actions.appendChild(modBtn);
-    }
-
-    const folderBtn = document.createElement("button");
-    folderBtn.className = "btn icon-btn small";
-    folderBtn.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" width="15" height="15"><path d="M3.2 6.6a1.8 1.8 0 0 1 1.8-1.8h3.6l2 2.4h7.6a1.8 1.8 0 0 1 1.8 1.8v8.4a1.8 1.8 0 0 1-1.8 1.8H5a1.8 1.8 0 0 1-1.8-1.8z"/></svg>';
-    folderBtn.title = t("btn_open_folder");
-    folderBtn.onclick = async () => {
-      try {
-        await invoke("open_instance_folder", { id: inst.id });
-      } catch (e) {
-        setStatus("global-status", String(e), "error");
-      }
-    };
-    actions.appendChild(folderBtn);
-
-    const delBtn = document.createElement("button");
-    delBtn.className = "btn danger small";
-    delBtn.textContent = t("btn_delete");
-    delBtn.onclick = async () => {
-      if (!confirm(t("confirm_delete", { name: inst.name }))) return;
-      await invoke("delete_instance", { id: inst.id, deleteFiles: true });
-      await refreshInstances();
-    };
-    const exportBtn = document.createElement("button");
-    exportBtn.className = "btn icon-btn small";
-    exportBtn.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" width="15" height="15"><path d="M12 15V3.5"/><path d="m7.5 8 4.5-4.5L16.5 8"/><path d="M4.5 13.5v4.7A1.8 1.8 0 0 0 6.3 20h11.4a1.8 1.8 0 0 0 1.8-1.8v-4.7"/></svg>';
-    exportBtn.title = t("btn_export");
-    exportBtn.onclick = () => openExportModal(inst);
-
-    const dupBtn = document.createElement("button");
-    dupBtn.className = "btn icon-btn small";
-    dupBtn.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" width="15" height="15"><rect x="8.5" y="8.5" width="11.5" height="11.5" rx="2"/><path d="M15.5 8.5V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v7.5a2 2 0 0 0 2 2h2.5"/></svg>';
-    dupBtn.title = t("btn_duplicate");
-    dupBtn.onclick = () => duplicateInstance(inst, dupBtn);
-
-    actions.appendChild(exportBtn);
-    actions.appendChild(dupBtn);
-    actions.appendChild(editBtn);
-    actions.appendChild(delBtn);
-
-    // An empty version_id means the loader profile still has to be built.
     if (!inst.version_id) {
       const tag = document.createElement("span");
       tag.className = "tag warn";
@@ -474,10 +390,91 @@ function renderInstances() {
       card.querySelector(".instance-meta").appendChild(tag);
     }
 
+    const actions = card.querySelector(".instance-actions");
+    const main = document.createElement("button");
+    main.className = "btn primary";
+    if (installed) {
+      main.textContent = t("btn_play");
+      main.onclick = () => launchInstance(inst);
+    } else {
+      main.textContent = t("btn_install");
+      main.onclick = () => installInstance(inst);
+    }
+    actions.appendChild(main);
+
+    // Everything else that can be done to an instance, in one menu instead
+    // of a row of seven buttons on every tile
+    const canHaveMod =
+      inst.install_client_mod !== false &&
+      ["fabric", "quilt", "horizon"].includes(inst.loader);
+    const more = card.querySelector(".instance-more");
+    more.innerHTML = ICON_MORE;
+    more.title = t("inst_more");
+    more.onclick = (event) => {
+      event.stopPropagation();
+      openMenu(more, [
+        installed && canHaveMod ? { label: t("btn_update_mod"), icon: ICON_UPDATE, run: () => updateClientMod(inst) } : null,
+        { label: t("btn_edit"), icon: ICON_EDIT, run: () => openEditModal(inst) },
+        { label: t("btn_open_folder"), icon: ICON_FOLDER, run: async () => {
+          try { await invoke("open_instance_folder", { id: inst.id }); }
+          catch (e) { setStatus("global-status", String(e), "error"); }
+        } },
+        { label: t("btn_export"), icon: ICON_EXPORT, run: () => openExportModal(inst) },
+        { label: t("btn_duplicate"), icon: ICON_COPY, run: () => duplicateInstance(inst, more) },
+        { separator: true },
+        { label: t("btn_delete"), icon: ICON_TRASH, danger: true, run: async () => {
+          if (!confirm(t("confirm_delete", { name: inst.name }))) return;
+          await invoke("delete_instance", { id: inst.id, deleteFiles: true });
+          await refreshInstances();
+        } },
+      ]);
+    };
+
     list.appendChild(card);
   });
 
   stagger(list.querySelectorAll(".instance-card"));
+}
+
+function loaderName(loader) {
+  return loader === "vanilla" ? "Vanilla" : loader.charAt(0).toUpperCase() + loader.slice(1);
+}
+
+const svg = (body) =>
+  `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" width="16" height="16">${body}</svg>`;
+const ICON_MORE = svg('<circle cx="5.5" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="18.5" cy="12" r="1.2"/>');
+const ICON_EDIT = svg('<path d="M12.5 5.6 4 14.1V19h4.9l8.5-8.5"/><path d="M15.1 3 21 8.9"/>');
+const ICON_FOLDER = svg('<path d="M3.2 6.6a1.8 1.8 0 0 1 1.8-1.8h3.6l2 2.4h7.6a1.8 1.8 0 0 1 1.8 1.8v8.4a1.8 1.8 0 0 1-1.8 1.8H5a1.8 1.8 0 0 1-1.8-1.8z"/>');
+const ICON_EXPORT = svg('<path d="M12 15V3.5"/><path d="m7.5 8 4.5-4.5L16.5 8"/><path d="M4.5 13.5v4.7A1.8 1.8 0 0 0 6.3 20h11.4a1.8 1.8 0 0 0 1.8-1.8v-4.7"/>');
+const ICON_COPY = svg('<rect x="8.5" y="8.5" width="11.5" height="11.5" rx="2"/><path d="M15.5 8.5V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v7.5a2 2 0 0 0 2 2h2.5"/>');
+const ICON_TRASH = svg('<path d="M4 7h16"/><path d="M9.5 7V4.8h5V7"/><path d="M6.5 7l.9 12.2A1.6 1.6 0 0 0 9 20.6h6a1.6 1.6 0 0 0 1.6-1.4L17.5 7"/>');
+const ICON_UPDATE = svg('<path d="M20 12a8 8 0 1 1-2.3-5.6"/><path d="M20 4v5h-5"/>');
+
+/** A small menu under a button; closes on the next click anywhere. */
+function openMenu(anchor, items) {
+  document.querySelectorAll(".pop-menu").forEach((m) => m.remove());
+  const menu = document.createElement("div");
+  menu.className = "pop-menu";
+  for (const item of items) {
+    if (!item) continue;
+    if (item.separator) {
+      menu.appendChild(Object.assign(document.createElement("div"), { className: "pop-sep" }));
+      continue;
+    }
+    const row = document.createElement("button");
+    row.type = "button";
+    row.className = "pop-item" + (item.danger ? " danger" : "");
+    row.innerHTML = item.icon || "";
+    row.appendChild(Object.assign(document.createElement("span"), { textContent: item.label }));
+    row.onclick = () => { menu.remove(); item.run(); };
+    menu.appendChild(row);
+  }
+  document.body.appendChild(menu);
+  const box = anchor.getBoundingClientRect();
+  const width = menu.offsetWidth, height = menu.offsetHeight;
+  menu.style.left = Math.max(8, Math.min(box.right - width, window.innerWidth - width - 8)) + "px";
+  menu.style.top = (box.bottom + 6 + height > window.innerHeight ? box.top - height - 6 : box.bottom + 6) + "px";
+  setTimeout(() => document.addEventListener("click", () => menu.remove(), { once: true }));
 }
 
 /// A copy of the instance beside it, worlds and all. The button waits while the
@@ -2300,12 +2297,14 @@ function renderAccount() {
     // Offline profiles have no Mojang skin to look up
     if (account.offline) {
       $("account-skin").removeAttribute("src");
+      $("chip-avatar").removeAttribute("src");
       $("account-skin").classList.add("placeholder");
       $("account-dot").classList.remove("online");
       $("account-dot").classList.add("offline");
     } else {
       $("account-skin").classList.remove("placeholder");
       $("account-skin").src = `https://crafatar.com/avatars/${account.uuid}?size=48&overlay`;
+      $("chip-avatar").src = `https://crafatar.com/avatars/${account.uuid}?size=48&overlay`;
       $("account-dot").classList.add("online");
       $("account-dot").classList.remove("offline");
     }
@@ -3763,6 +3762,32 @@ function renderHome() {
   if (instances.some((i) => i.id === previous)) select.value = previous;
 
   renderHomeDetail();
+  renderHomeTiles();
+}
+
+/** The instances as tiles under the play button: a click picks one. */
+function renderHomeTiles() {
+  const box = $("home-tiles");
+  if (!box) return;
+  box.innerHTML = "";
+  const current = $("home-instance").value;
+  sortedInstances().slice(0, 6).forEach((inst) => {
+    const tile = document.createElement("button");
+    tile.type = "button";
+    tile.className = "home-tile" + (inst.id === current ? " active" : "");
+    tile.innerHTML = `<span class="instance-badge"></span><span class="home-tile-text"><span class="home-tile-name"></span><span class="home-tile-meta"></span></span>`;
+    tile.querySelector(".instance-badge").textContent = (inst.name || "?").trim().charAt(0).toUpperCase();
+    tile.querySelector(".instance-badge").dataset.loader = inst.loader;
+    tile.querySelector(".home-tile-name").textContent = inst.name;
+    tile.querySelector(".home-tile-meta").textContent = `${inst.mc_version} · ${loaderName(inst.loader)}`;
+    tile.onclick = () => {
+      $("home-instance").value = inst.id;
+      $("home-instance").dispatchEvent(new Event("change"));
+      renderHomeDetail();
+      renderHomeTiles();
+    };
+    box.appendChild(tile);
+  });
 }
 
 function renderHomeDetail() {
@@ -4353,6 +4378,8 @@ async function runBundleInstall() {
     await refreshBundleFit(false);
   }
 }
+
+$("btn-home-all")?.addEventListener("click", () => showView("instances"));
 
 document.querySelectorAll(".nav-extra").forEach((button) => {
   button.addEventListener("click", () => openBundleModal(button.dataset.bundle));
