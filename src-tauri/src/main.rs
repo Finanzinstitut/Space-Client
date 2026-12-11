@@ -916,6 +916,12 @@ async fn launch_instance(
             Err(e) => eprintln!("Space Client mod not refreshed - {e}"),
         }
     }
+    if !horizon && !already_running && inst.install_client_mod {
+        let parked = launcher::clientmod::park_standalone_mineos(&inst.mods_dir());
+        if !parked.is_empty() {
+            eprintln!("MineOS is built into Space Client; set aside: {}", parked.join(", "));
+        }
+    }
 
     // The mods folder is put into the chosen server's shape before Java
     // starts, because that is the only moment it can be: Fabric reads the
