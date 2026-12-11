@@ -638,9 +638,8 @@ pub fn remove_client_mod(instance: &Instance) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// What a separate MineOS jar in the mods folder is renamed to once Space
-/// Client carries MineOS itself. Fabric only reads `.jar` files, so the file
-/// stays where it was, readable and easy to bring back, and is simply ignored.
+/// What launcher 1.34.1 renamed a separate MineOS to; removed along with
+/// MineOS itself.
 pub const MINEOS_PARKED_SUFFIX: &str = ".replaced-by-space-client";
 
 fn mod_id(bytes: &[u8]) -> Option<String> {
@@ -653,43 +652,34 @@ fn mod_id(bytes: &[u8]) -> Option<String> {
     json.get("id")?.as_str().map(str::to_string)
 }
 
-fn carries_mineos(bytes: &[u8]) -> bool {
-    let Ok(archive) = zip::ZipArchive::new(std::io::Cursor::new(bytes)) else { return false };
-    let found = archive.file_names().any(|n| n.starts_with("META-INF/jars/mineos-") && n.ends_with(".jar"));
-    found
-}
-
-/// Takes a separate MineOS out of the way when the Space Client jar has one
-/// built in.
-///
-/// Every MineOS build is called 1.0.0, and Fabric always loads a jar from
-/// the mods folder over one nested in another mod - so an old MineOS put
-/// there by hand hid every newer one Space Client brought along. Returns the
-/// files it renamed.
-pub fn park_standalone_mineos(mods_dir: &std::path::Path) -> Vec<String> {
-    let mut parked = Vec::new();
-    let Ok(ours) = std::fs::read(mods_dir.join(FILE_NAME)) else { return parked };
-    if !carries_mineos(&ours) {
-        return parked;
-    }
-    let Ok(entries) = std::fs::read_dir(mods_dir) else { return parked };
+/// Deletes MineOS from a mods folder: any jar whose fabric.mod.json says it
+/// is "mineos", and the copies an earlier launcher set aside. Space Client no
+/// longer carries MineOS and it is not wanted in the instances any more, so
+/// this runs before every launch - which also clears it from instances that
+/// were started while it was still there. Returns the files it removed.
+pub fn remove_mineos(mods_dir: &std::path::Path) -> Vec<String> {
+    let mut removed = Vec::new();
+    let Ok(entries) = std::fs::read_dir(mods_dir) else { return removed };
     for entry in entries.flatten() {
         let path = entry.path();
+        if !path.is_file() {
+            continue;
+        }
         let name = entry.file_name().to_string_lossy().to_string();
-        if name == FILE_NAME || !name.to_lowercase().ends_with(".jar") {
-            continue;
-        }
-        let Ok(bytes) = std::fs::read(&path) else { continue };
-        if mod_id(&bytes).as_deref() != Some("mineos") {
-            continue;
-        }
-        let target = mods_dir.join(format!("{name}{MINEOS_PARKED_SUFFIX}"));
-        let _ = std::fs::remove_file(&target);
-        if std::fs::rename(&path, &target).is_ok() {
-            parked.push(name);
+        let lower = name.to_lowercase();
+        let is_mineos = if lower.ends_with(MINEOS_PARKED_SUFFIX) {
+            true
+        } else if lower.ends_with(".jar") || lower.ends_with(".jar.disabled") {
+            name != FILE_NAME
+                && std::fs::read(&path).ok().and_then(|b| mod_id(&b)).as_deref() == Some("mineos")
+        } else {
+            false
+        };
+        if is_mineos && std::fs::remove_file(&path).is_ok() {
+            removed.push(name);
         }
     }
-    parked
+    removed
 }
 
 #[cfg(test)]
@@ -895,29 +885,24 @@ versionRange="[26.3,26.4)"
     }
 
     #[test]
-    fn a_separate_mineos_is_parked_when_ours_carries_one() {
+    fn mineos_is_removed_and_nothing_else() {
         let dir = std::env::temp_dir().join(format!("sc-mineos-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let mineos = jar(&[("fabric.mod.json", br#"{"id":"mineos","version":"1.0.0"}"#)]);
-        let other = jar(&[("fabric.mod.json", br#"{"id":"sodium","version":"0.7"}"#)]);
         std::fs::write(dir.join("mineos-1.0.0.jar"), &mineos).unwrap();
-        std::fs::write(dir.join("sodium.jar"), &other).unwrap();
-
-        // Space Client without MineOS inside: nothing is touched
+        std::fs::write(dir.join("phone.jar"), &mineos).unwrap();
+        std::fs::write(dir.join(format!("mineos-1.0.0.jar{MINEOS_PARKED_SUFFIX}")), &mineos).unwrap();
+        std::fs::write(dir.join("sodium.jar"), jar(&[("fabric.mod.json", br#"{"id":"sodium"}"#)])).unwrap();
         std::fs::write(dir.join(FILE_NAME), jar(&[("fabric.mod.json", br#"{"id":"spaceclient"}"#)])).unwrap();
-        assert!(park_standalone_mineos(&dir).is_empty());
-        assert!(dir.join("mineos-1.0.0.jar").exists());
 
-        // With MineOS inside: the separate one steps aside, the rest stays
-        std::fs::write(dir.join(FILE_NAME), jar(&[
-            ("fabric.mod.json", br#"{"id":"spaceclient"}"#),
-            ("META-INF/jars/mineos-1.0.0.jar", &mineos),
-        ])).unwrap();
-        assert_eq!(park_standalone_mineos(&dir), vec!["mineos-1.0.0.jar".to_string()]);
+        let mut removed = remove_mineos(&dir);
+        removed.sort();
+        assert_eq!(removed.len(), 3, "{removed:?}");
         assert!(!dir.join("mineos-1.0.0.jar").exists());
-        assert!(dir.join(format!("mineos-1.0.0.jar{MINEOS_PARKED_SUFFIX}")).exists());
+        assert!(!dir.join("phone.jar").exists());
         assert!(dir.join("sodium.jar").exists());
+        assert!(dir.join(FILE_NAME).exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
