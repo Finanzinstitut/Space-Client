@@ -916,12 +916,6 @@ async fn launch_instance(
             Err(e) => eprintln!("Space Client mod not refreshed - {e}"),
         }
     }
-    if !already_running {
-        let removed = launcher::clientmod::remove_mineos(&inst.mods_dir());
-        if !removed.is_empty() {
-            eprintln!("MineOS removed: {}", removed.join(", "));
-        }
-    }
 
     // The mods folder is put into the chosen server's shape before Java
     // starts, because that is the only moment it can be: Fabric reads the
