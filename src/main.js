@@ -1987,6 +1987,7 @@ async function openEditModal(inst) {
   const modSupported = ["fabric", "quilt", "horizon"].includes(inst.loader);
   $("edit-clientmod-field").classList.toggle("hidden", !modSupported);
   $("edit-client-mod").checked = inst.install_client_mod !== false;
+  $("edit-mineos").checked = inst.install_mineos === true;
   $("edit-backdrop").classList.remove("hidden");
 
   fillUpgradeVersions(inst);
@@ -2084,6 +2085,7 @@ $("btn-confirm-edit").addEventListener("click", async () => {
       ramMb: parseInt($("edit-ram").value, 10),
       loaderVersion: $("edit-loader-version").value,
       installClientMod: $("edit-client-mod").checked,
+      installMineos: $("edit-mineos").checked,
     });
 
     $("edit-backdrop").classList.add("hidden");
@@ -2213,6 +2215,7 @@ $("btn-new-instance").addEventListener("click", () => {
   if (cosmeticaBox) cosmeticaBox.checked = true;
   const clientModBox = $("new-client-mod");
   if (clientModBox) clientModBox.checked = true;
+  if ($("new-mineos")) $("new-mineos").checked = false;
   setStatus("create-status", "");
   $("modal-backdrop").classList.remove("hidden");
   refreshNewLoaderVersions();
@@ -2254,6 +2257,7 @@ $("btn-confirm-create").addEventListener("click", async () => {
       ramMb: parseInt($("new-ram").value, 10),
       parentPath: $("new-path").value,
       installClientMod: clientModBox ? clientModBox.checked : true,
+      installMineos: $("new-mineos") ? $("new-mineos").checked : false,
     });
     const cosmeticaBox = $("new-cosmetica");
     const wantsCosmetica = cosmeticaBox ? cosmeticaBox.checked : false;
