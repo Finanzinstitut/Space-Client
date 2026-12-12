@@ -18,6 +18,7 @@ pub mod launch_requests;
 pub mod loader;
 pub mod manifest;
 pub mod modpack;
+pub mod mineos;
 pub mod mods;
 pub mod music;
 pub mod progress;

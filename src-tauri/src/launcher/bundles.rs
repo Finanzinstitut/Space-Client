@@ -477,6 +477,7 @@ mod gate_tests {
             version_id: String::new(),
             ram_mb: 4096,
             install_client_mod: true,
+            install_mineos: false,
             created: String::new(),
             last_played: 0,
             play_count: 0,

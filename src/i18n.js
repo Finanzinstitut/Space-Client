@@ -3,6 +3,8 @@ export const translations = {
   en: {
     nav_instances: "Instances",
     nav_home: "Home",
+    field_mineos: "Install MineOS",
+    mineos_hint: "The phone mod. Downloaded into this instance and kept up to date; only for Minecraft 26.3 with Fabric or Quilt. Unticking removes it again.",
     nav_group_you: "You",
     bundles_title: "Ready-made packs",
     inst_more: "More",
@@ -594,6 +596,8 @@ export const translations = {
     servers_gone: "nicht mehr in der Serverliste des Spiels",
     nav_instances: "Instanzen",
     nav_home: "Start",
+    field_mineos: "MineOS installieren",
+    mineos_hint: "Die Handy-Mod. Wird in diese Instanz geladen und aktuell gehalten; nur für Minecraft 26.3 mit Fabric oder Quilt. Haken weg entfernt sie wieder.",
     nav_group_you: "Du",
     bundles_title: "Fertige Pakete",
     inst_more: "Mehr",

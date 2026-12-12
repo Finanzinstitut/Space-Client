@@ -34,6 +34,10 @@ pub struct Instance {
     /// plain launcher - but any instance can opt out.
     #[serde(default = "default_true")]
     pub install_client_mod: bool,
+    /// Whether MineOS is kept in this instance (Fabric 26.3 only); off
+    /// unless ticked. See launcher::mineos.
+    #[serde(default)]
+    pub install_mineos: bool,
     #[serde(default)]
     pub created: String,
     /// When this instance was last launched, as seconds since the epoch.
@@ -104,6 +108,19 @@ pub fn save_meta(instance: &Instance) -> anyhow::Result<()> {
         )?;
     }
     Ok(())
+}
+
+/// Sets the MineOS tick of one instance and returns it as saved.
+pub fn set_mineos(id: &str, on: bool) -> anyhow::Result<Instance> {
+    let mut list = load_all();
+    let inst = list
+        .iter_mut()
+        .find(|i| i.id == id)
+        .ok_or_else(|| anyhow::anyhow!("Instance not found"))?;
+    inst.install_mineos = on;
+    let updated = inst.clone();
+    save_all(&list)?;
+    Ok(updated)
 }
 
 /// Applies user edits. Changing the loader version clears version_id, which
@@ -302,6 +319,7 @@ pub fn create(
         version_id: mc_version,
         ram_mb,
         install_client_mod,
+        install_mineos: false,
         created: format!("{}", chrono_now()),
         // Never launched yet, so it sorts below anything that has.
         last_played: 0,

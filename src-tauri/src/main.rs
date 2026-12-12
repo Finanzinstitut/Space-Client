@@ -421,10 +421,11 @@ async fn create_instance(
     ram_mb: u32,
     parent_path: String,
     install_client_mod: bool,
+    install_mineos: Option<bool>,
     state: State<'_, AppState>,
 ) -> Result<Instance, String> {
     let cfg = state.config.lock().unwrap().clone();
-    instance::create(
+    let created = instance::create(
         &cfg,
         name,
         mc_version,
@@ -434,7 +435,16 @@ async fn create_instance(
         parent_path,
         install_client_mod,
     )
-    .map_err(|e| e.to_string())
+    .map_err(|e| e.to_string())?;
+    if !install_mineos.unwrap_or(false) {
+        return Ok(created);
+    }
+    let inst = instance::set_mineos(&created.id, true).map_err(|e| e.to_string())?;
+    // Fetched right away when it fits; otherwise it waits for the first start
+    if let Err(e) = launcher::mineos::sync(&inst).await {
+        eprintln!("MineOS not installed yet: {e}");
+    }
+    Ok(inst)
 }
 
 #[derive(Serialize)]
@@ -452,10 +462,18 @@ async fn update_instance(
     ram_mb: u32,
     loader_version: String,
     install_client_mod: bool,
+    install_mineos: Option<bool>,
 ) -> Result<InstanceUpdateResult, String> {
-    let (instance, needs_reinstall) =
+    let (mut instance, needs_reinstall) =
         instance::update(&id, name, ram_mb, loader_version, install_client_mod)
             .map_err(|e| e.to_string())?;
+    if let Some(on) = install_mineos {
+        instance = instance::set_mineos(&id, on).map_err(|e| e.to_string())?;
+        // Ticking it fetches MineOS now, unticking takes it out now
+        if let Err(e) = launcher::mineos::sync(&instance).await {
+            eprintln!("MineOS not updated: {e}");
+        }
+    }
 
     // Reflect the toggle immediately rather than waiting for a reinstall.
     if install_client_mod {
@@ -914,6 +932,13 @@ async fn launch_instance(
             Ok(Some(tag)) => eprintln!("Space Client mod: {tag}"),
             Ok(None) => {}
             Err(e) => eprintln!("Space Client mod not refreshed - {e}"),
+        }
+    }
+    if !horizon && !already_running && inst.install_mineos {
+        match launcher::mineos::sync(&inst).await {
+            Ok(Some(note)) => eprintln!("{note}"),
+            Ok(None) => {}
+            Err(e) => eprintln!("MineOS not refreshed - {e}"),
         }
     }
 
