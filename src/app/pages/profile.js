@@ -9,6 +9,7 @@ import { forgetSkin } from "./home.js";
 
 const ACTIVE_KEY = "sc.activeSkin";
 const activeSkin = () => { try { return localStorage.getItem(ACTIVE_KEY) || ""; } catch { return ""; } };
+let studioViewer = null;
 const rememberSkin = (id) => { try { localStorage.setItem(ACTIVE_KEY, id); } catch {} };
 
 export function renderProfile(view) {
@@ -24,8 +25,8 @@ export function renderProfile(view) {
   live(view, () => {
     drawAccounts(accounts);
     const key = store.account ? store.account.uuid + (store.account.offline ? "o" : "") : null;
-    if (key !== shownFor) { shownFor = key; drawStudio(studio); }
-  });
+    if (key !== shownFor) { shownFor = key; studioViewer?.destroy?.(); studioViewer = null; drawStudio(studio); }
+  }, () => { studioViewer?.destroy?.(); studioViewer = null; });
 }
 
 function drawAccounts(box) {
@@ -52,6 +53,7 @@ async function drawStudio(box) {
   const canvas = h("canvas", { width: 480, height: 680 });
   const stage = h("div.skin-stage", canvas);
   const viewer = createSkinViewer(canvas, { spin: 0.4, animations: store.config?.skin_animations !== false });
+  studioViewer = viewer;
   const side = h("div.stack");
   const library = h("div.skin-grid");
   const capes = h("div.row");

@@ -279,10 +279,10 @@ export function badge(inst, size = 44) {
 }
 
 /** Draws a page now and again whenever shared state changes, until the page is left. */
-export function live(view, draw) {
+export function live(view, draw, onLeave) {
   draw();
   const off = store.on(draw);
-  const watch = new MutationObserver(() => { if (!view.contains(watch.el)) { off(); watch.disconnect(); } });
+  const watch = new MutationObserver(() => { if (!view.contains(watch.el)) { off(); watch.disconnect(); onLeave?.(); } });
   watch.el = view.firstElementChild;
   watch.observe(view, { childList: true });
 }

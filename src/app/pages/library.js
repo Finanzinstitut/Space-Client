@@ -29,11 +29,13 @@ export function renderLibrary(view) {
     const q = query.trim().toLowerCase();
     const list = sorted(store.instances).filter((i) => !q || `${i.name} ${i.mc_version} ${i.loader}`.toLowerCase().includes(q));
     if (!store.instances.length) {
-      grid.replaceWith(h("div.card", empty("box", tr("Noch keine Instanz", "No instances yet"),
+      grid.style.display = "block";
+      clear(grid, h("div.card", empty("box", tr("Noch keine Instanz", "No instances yet"),
         tr("Leg eine an oder importiere ein Modpack.", "Create one or import a modpack."),
         h("button.btn.primary", { onclick: () => newInstanceWizard() }, icon("plus", 16), tr("Neue Instanz", "New instance")))));
       return;
     }
+    grid.style.display = "";
     clear(grid, ...list.map(card),
       h("button.add-card", { onclick: () => newInstanceWizard() }, icon("plus", 26), tr("Neue Instanz", "New instance")));
   }

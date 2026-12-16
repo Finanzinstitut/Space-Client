@@ -1,7 +1,7 @@
 // "Spielen": one big card to start the game, recent instances underneath.
 
 import {
-  invoke, clear, put, h, icon, tr, store, go, segmented, badge, sorted, loaderName, fmtAgo, fail, toast, empty, installed,
+  invoke, clear, put, live, h, icon, tr, store, go, segmented, badge, sorted, loaderName, fmtAgo, fail, toast, empty, installed,
 } from "../core.js";
 import { launch, kill, isRunning, openConsole } from "../actions.js";
 import { createSkinViewer } from "../../skinrender.js";
@@ -23,11 +23,7 @@ let skinFor = null;
 export function renderHome(view) {
   const page = h("div.page");
   view.appendChild(page);
-  const draw = () => paint(page);
-  draw();
-  const off = store.on(draw);
-  const stop = new MutationObserver(() => { if (!page.isConnected) { off(); stop.disconnect(); } });
-  stop.observe(view, { childList: true });
+  live(view, () => paint(page), () => { viewer?.destroy?.(); viewer = null; viewerFor = null; figureBox = null; });
 }
 
 function paint(page) {
