@@ -1,7 +1,7 @@
 // "Einstellungen": everything saves the moment it changes.
 
 import {
-  invoke, clear, put, h, icon, tr, store, setLang, fail, toast, toggle, pickFile, sorted, openUrl, go,
+  invoke, clear, put, applyTheme, themeSetting, segmented, h, icon, tr, store, setLang, fail, toast, toggle, pickFile, sorted, openUrl, go,
 } from "../core.js";
 import { installUpdate } from "../actions.js";
 
@@ -55,6 +55,11 @@ function general(body) {
   put(body, 
     h("h3", tr("Allgemein", "General")),
     row(tr("Sprache", "Language"), null, lang),
+    row(tr("Design", "Theme"), tr("Hell, dunkel oder wie dein System eingestellt ist.", "Light, dark, or whatever your system uses."),
+      segmented([{ value: "light", label: tr("Hell", "Light") }, { value: "dark", label: tr("Dunkel", "Dark") }, { value: "system", label: "System" }], themeSetting(), async (v) => {
+        applyTheme(v);
+        try { store.config = (await invoke("set_appearance", { theme: v, bgAnimation: store.config.bg_animation !== false })) || store.config; } catch (e) { fail(e); }
+      })),
     row(tr("Nach Updates suchen", "Check for updates"), tr("Beim Start nach einer neuen Launcher-Version schauen.", "Look for a new launcher version at start."), sw("check_updates")),
     row(tr("Figur bewegen", "Animate the figure"), tr("Die Skin-Figur auf der Startseite dreht sich langsam.", "The skin figure on the home page turns slowly."), swDefaultOn("home_motion")),
     row(tr("Skin-Gesten", "Skin gestures"), tr("Die Figur winkt und schaut sich ab und zu um.", "The figure waves and looks around now and then."), swDefaultOn("skin_animations")));

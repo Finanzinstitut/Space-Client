@@ -1,7 +1,7 @@
 // Space Client launcher — start-up, navigation and the app-wide events.
 
 import {
-  invoke, clear, put, listen, h, icon, tr, setLang, store, go, route, menu, head, toast, fail, $,
+  invoke, clear, put, applyTheme, listen, h, icon, tr, setLang, store, go, route, menu, head, toast, fail, $,
   reloadAccounts, reloadInstances, dialog,
 } from "./core.js";
 import {
@@ -139,6 +139,7 @@ async function init() {
   try {
     store.config = await invoke("get_config");
     setLang(store.config.language);
+    applyTheme(store.config.theme);
   } catch (e) { fail(e); }
   renderNav();
   await Promise.all([
