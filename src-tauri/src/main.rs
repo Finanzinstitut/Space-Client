@@ -1085,9 +1085,11 @@ async fn set_appearance(
     bg_animation: bool,
     state: State<'_, AppState>,
 ) -> Result<LauncherConfig, String> {
-    const THEMES: [&str; 6] = ["space", "nebula", "ocean", "ember", "forest", "sakura"];
+    // "light", "dark" and "system" are the 2.x launcher's; the rest are the
+    // 1.x colour themes, still accepted so an old config keeps loading.
+    const THEMES: [&str; 9] = ["light", "dark", "system", "space", "nebula", "ocean", "ember", "forest", "sakura"];
     let mut cfg = state.config.lock().unwrap();
-    cfg.theme = if THEMES.contains(&theme.as_str()) { theme } else { "space".into() };
+    cfg.theme = if THEMES.contains(&theme.as_str()) { theme } else { "light".into() };
     cfg.bg_animation = bg_animation;
     cfg.save().map_err(|e| e.to_string())?;
     Ok(cfg.clone())

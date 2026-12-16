@@ -289,3 +289,14 @@ export function live(view, draw, onLeave) {
 
 /** Element.append, but nested arrays are flattened and null/false left out. */
 export const put = (el, ...children) => { append(el, children); return el; };
+
+/** Light, dark, or whatever the system says; anything else (an old 1.x theme name) is light. */
+const darkQuery = window.matchMedia?.("(prefers-color-scheme: dark)");
+let themeChoice = "light";
+export function applyTheme(choice) {
+  themeChoice = choice === "dark" || choice === "system" ? choice : "light";
+  const dark = themeChoice === "dark" || (themeChoice === "system" && darkQuery?.matches);
+  document.documentElement.dataset.theme = dark ? "dark" : "light";
+}
+export const themeSetting = () => themeChoice;
+darkQuery?.addEventListener?.("change", () => applyTheme(themeChoice));
