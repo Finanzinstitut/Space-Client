@@ -100,7 +100,7 @@ async function modBuilds() {
   if (builds) return builds;
   try { builds = await invoke("mod_builds"); } catch { builds = null; }
   if (!Array.isArray(builds) || !builds.length) {
-    builds = ["1.21.11", "26.1", "26.2", "26.3"].flatMap((mc) => ["fabric", "neoforge", "forge"].map((l) => [mc, l]));
+    builds = ["1.21.11", "26.1", "26.2", "26.3", "26.4"].flatMap((mc) => ["fabric", "neoforge", "forge"].map((l) => [mc, l]));
   }
   return builds;
 }
