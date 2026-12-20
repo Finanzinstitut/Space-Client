@@ -17,6 +17,13 @@ const TABS = [
 let tab = "overview";
 let lastId = null;
 
+/** Opens an instance on one of its tabs, e.g. "edit" from the crash helper. */
+export function openInstanceTab(id, which) {
+  lastId = id;
+  tab = which;
+  go("instance", id);
+}
+
 export function renderInstance(view, id) {
   if (id !== lastId) { tab = "overview"; lastId = id; }
   const page = h("div.page");
