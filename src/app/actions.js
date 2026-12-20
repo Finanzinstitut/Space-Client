@@ -110,23 +110,56 @@ export const isRunning = (inst) => !!store.running[inst.id];
 export async function crashHelper(inst) {
   const body = h("div.stack", h("p.muted", tr("Das Log wird gelesen …", "Reading the log …")));
   const d = dialog(tr("Absturz-Hilfe", "Crash helper"), body, [], { wide: true });
-  try {
-    const r = await invoke("analyse_crash", { id: inst.id });
-    clear(body, 
-      h("div.spread",
-        h("div", h("h3", r.title || tr("Ergebnis", "Result")), h("span.muted.small", r.source || "")),
-        r.url ? h("button.btn.soft.small", { onclick: () => openUrl(r.url) }, icon("globe", 14), tr("Log öffnen", "Open log")) : null),
-      ...(r.problems?.length ? r.problems.map((p) => h("div.card.flat",
-        h("strong", p.message),
-        p.excerpt ? h("pre.console", { style: { height: "auto", maxHeight: "160px", marginTop: "10px" } }, p.excerpt) : null,
-        ...(p.solutions || []).map((s) => h("p.small", { style: { marginTop: "8px" } }, "→ ", s))))
-        : [h("p.muted", tr("Nichts Bekanntes gefunden. Teile den Log-Link, wenn du Hilfe brauchst.", "Nothing known found. Share the log link if you need help."))]),
-      r.suspects?.length ? h("div", h("div.section-title", tr("Verdächtige Mods", "Suspected mods")),
-        h("div.row", r.suspects.map((s) => h("span.chip.warn", `${s.name} · ${s.mentions}×`)))) : null,
-      r.information?.length ? h("p.muted.small", [].concat(r.information).join(" · ")) : null);
-  } catch (e) {
-    clear(body, h("p", tr("Die Analyse ging nicht: ", "The analysis failed: ") + String(e)));
-  }
+  let r;
+  try { r = await invoke("analyse_crash", { id: inst.id }); }
+  catch (e) { clear(body, h("p", tr("Die Analyse ging nicht: ", "The analysis failed: ") + String(e))); return d; }
+
+  const run = async (btn, task, done) => {
+    btn.disabled = true;
+    try { await task(); toast(done, "success"); } catch (e) { fail(e); btn.disabled = false; }
+  };
+  const actionFor = (f) => {
+    switch (f.action) {
+      case "install_deps": return (b) => run(b, () => invoke("install_missing_dependencies", { instanceId: inst.id }), tr("Abhängigkeiten installiert", "Dependencies installed"));
+      case "update_mods": return (b) => run(b, () => invoke("repair_instance_mods", { instanceId: inst.id }), tr("Mod-Versionen geprüft", "Mod versions checked"));
+      case "disable_mod": return (b) => run(b, () => invoke("set_mod_enabled", { instanceId: inst.id, filename: f.target, projectType: "mod", enabled: false }), tr("Mod deaktiviert, starte neu", "Mod disabled, start again"));
+      case "more_ram": return () => { d.close(); import("./pages/instance.js").then((m) => m.openInstanceTab(inst.id, "edit")); };
+      default: return null;
+    }
+  };
+
+  const dx = r.diagnosis || {};
+  const fixes = (dx.fixes || []).map((f) => {
+    const act = actionFor(f);
+    return h("div.list-item",
+      h("span.empty-ic", { style: { width: "30px", height: "30px", borderRadius: "10px", margin: 0 } }, icon(act ? "sparkle" : "check", 14)),
+      h("div.grow", f.text),
+      act ? h("button.btn.primary.small", { onclick: (e) => act(e.currentTarget) }, tr("Machen", "Do it")) : null);
+  });
+
+  const details = h("div.stack", { hidden: true },
+    r.problems?.length ? r.problems.map((p) => h("div.card.flat",
+      h("strong", p.message),
+      p.excerpt ? h("pre.console", { style: { height: "auto", maxHeight: "140px", marginTop: "10px" } }, p.excerpt) : null,
+      ...(p.solutions || []).map((s) => h("p.small", { style: { marginTop: "8px" } }, "→ ", s)))) : null,
+    r.suspects?.length ? h("div", h("div.section-title", tr("Mods im Log", "Mods in the log")),
+      h("div.row", r.suspects.map((s) => h("span.chip.warn", `${s.name} · ${s.mentions}×`)))) : null,
+    r.information?.length ? h("p.muted.small", [].concat(r.information).join(" · ")) : null,
+    h("p.muted.small", tr("Gelesen aus: ", "Read from: ") + (r.source || "?")));
+
+  clear(body,
+    h("div.card.flat", { style: { background: "var(--brand-soft)", borderColor: "transparent" } },
+      h("div.small", { style: { color: "var(--brand)", fontWeight: 700, marginBottom: "6px" } },
+        dx.confidence === "high" ? tr("Ursache gefunden", "Cause found") : tr("Wahrscheinliche Ursache", "Likely cause")),
+      h("h3", { style: { fontSize: "18px" } }, dx.headline || tr("Unbekannter Absturz", "Unknown crash")),
+      dx.cause ? h("pre.console", { style: { height: "auto", maxHeight: "90px", marginTop: "10px" } }, dx.cause) : null),
+    fixes.length ? h("div", h("div.section-title", tr("Was du tun kannst", "What you can do")), h("div.list", fixes)) : null,
+    h("div.row",
+      r.url ? h("button.btn.soft.small", { onclick: () => openUrl(r.url) }, icon("globe", 14), tr("Log-Link öffnen", "Open log link")) : null,
+      r.url ? h("button.btn.soft.small", { onclick: () => navigator.clipboard?.writeText(r.url).then(() => toast(tr("Link kopiert", "Link copied"), "success")) }, icon("copy", 14), tr("Link kopieren", "Copy link")) : null,
+      h("button.btn.ghost.small", { onclick: (e) => { details.hidden = !details.hidden; e.currentTarget.textContent = details.hidden ? tr("Details zeigen", "Show details") : tr("Details ausblenden", "Hide details"); } }, tr("Details zeigen", "Show details"))),
+    r.upload_error ? h("p.muted.small", tr("Log-Upload ging nicht (", "Log upload failed (") + r.upload_error + tr("), die Analyse oben kommt vom Launcher selbst.", "); the analysis above is the launcher's own.")) : null,
+    details);
   return d;
 }
 

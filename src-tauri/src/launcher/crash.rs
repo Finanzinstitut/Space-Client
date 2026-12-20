@@ -14,8 +14,35 @@ pub struct Finding {
     pub excerpt: Option<String>,
 }
 
+/// Something the player can do about a crash, with the launcher action that
+/// does it where there is one.
+#[derive(Debug, Serialize, Clone, PartialEq)]
+pub struct Fix {
+    pub text: String,
+    /// "install_deps", "more_ram", "disable_mod" (with `target`), "update_mods",
+    /// "drivers" - or empty when it is advice only.
+    pub action: String,
+    pub target: String,
+}
+
+/// What the launcher itself reads out of the log, without any service.
+#[derive(Debug, Serialize, Clone, Default)]
+pub struct Diagnosis {
+    /// One sentence, in plain words: what went wrong.
+    pub headline: String,
+    /// The exception or error line it is based on, shortened.
+    pub cause: String,
+    pub fixes: Vec<Fix>,
+    /// "high" when a known pattern matched, "low" when it is a best guess.
+    pub confidence: String,
+}
+
 #[derive(Serialize, Clone)]
 pub struct CrashReport {
+    /// The launcher's own reading: shown first, works offline.
+    pub diagnosis: Diagnosis,
+    /// Set when the upload to mclo.gs failed; everything else still stands.
+    pub upload_error: String,
     /// Where the log now lives, so the player can hand the link to someone.
     pub url: String,
     /// What the service made of the log: "Fabric 26.2 Client Log" and so on.
@@ -229,6 +256,7 @@ pub async fn analyse(instance_id: &str) -> Result<CrashReport> {
     // The service caps uploads, and the end of a log is where a crash is. A
     // truncated tail beats a rejected upload.
     const LIMIT: usize = 8 * 1024 * 1024;
+    let content_for_diagnosis = content.clone();
     let trimmed = if content.len() > LIMIT {
         let start = content.len() - LIMIT;
         format!("[trimmed by Space Client]\n{}", &content[start..])
@@ -236,13 +264,34 @@ pub async fn analyse(instance_id: &str) -> Result<CrashReport> {
         content
     };
 
+    let diagnosis = diagnose(&content_for_diagnosis, &suspects);
+
+    let online = upload_and_ask(&trimmed).await;
+    let (url, title, problems, information, upload_error) = match online {
+        Ok(found) => (found.0, found.1, found.2, found.3, String::new()),
+        Err(e) => (String::new(), String::new(), Vec::new(), Vec::new(), e.to_string()),
+    };
+
+    Ok(CrashReport {
+        diagnosis,
+        upload_error,
+        url,
+        title,
+        problems,
+        information,
+        source,
+        suspects,
+    })
+}
+
+async fn upload_and_ask(trimmed: &str) -> Result<(String, String, Vec<Finding>, Vec<String>)> {
     let client = reqwest::Client::builder()
         .user_agent("SpaceClient-Launcher/0.1.0")
         .build()?;
 
     let upload: serde_json::Value = client
         .post("https://api.mclo.gs/1/log")
-        .form(&[("content", trimmed.as_str())])
+        .form(&[("content", trimmed)])
         .send()
         .await?
         .json()
@@ -299,14 +348,7 @@ pub async fn analyse(instance_id: &str) -> Result<CrashReport> {
         })
         .unwrap_or_default();
 
-    Ok(CrashReport {
-        url,
-        title,
-        problems,
-        information,
-        source,
-        suspects,
-    })
+    Ok((url, title, problems, information))
 }
 
 fn read_finding(item: &serde_json::Value) -> Finding {
@@ -342,5 +384,215 @@ fn read_finding(item: &serde_json::Value) -> Finding {
         message,
         solutions,
         excerpt,
+    }
+}
+
+fn fix(text: &str, action: &str, target: &str) -> Fix {
+    Fix { text: text.to_string(), action: action.to_string(), target: target.to_string() }
+}
+
+/// The deepest "Caused by", or the first exception line, or the crash report's
+/// own description - the one line that says what actually broke.
+fn root_cause(log: &str) -> String {
+    let mut cause = String::new();
+    for line in log.lines() {
+        let t = line.trim();
+        if let Some(rest) = t.strip_prefix("Caused by: ") {
+            cause = rest.to_string();
+        }
+    }
+    if cause.is_empty() {
+        for line in log.lines() {
+            let t = line.trim();
+            let looks = (t.contains("Exception") || t.contains("Error"))
+                && !t.starts_with("at ")
+                && (t.contains(": ") || t.ends_with("Exception") || t.ends_with("Error"));
+            if looks && !t.starts_with('[') {
+                cause = t.to_string();
+                break;
+            }
+        }
+    }
+    if cause.is_empty() {
+        if let Some(line) = log.lines().find(|l| l.starts_with("Description: ")) {
+            cause = line.trim_start_matches("Description: ").to_string();
+        }
+    }
+    cause.chars().take(220).collect()
+}
+
+/// Reads the log for the crashes that come up again and again, and says in
+/// plain words what happened and what to do. No network: this works on the
+/// evening the upload service does not.
+pub fn diagnose(log: &str, suspects: &[Suspect]) -> Diagnosis {
+    let lower = log.to_lowercase();
+    let cause = root_cause(log);
+    let mut d = Diagnosis { cause: cause.clone(), confidence: "high".into(), ..Default::default() };
+
+    // Fabric's own resolution report: a mod needs another that is missing
+    if lower.contains("incompatible mods found") || lower.contains("mod resolution failed")
+        || (lower.contains("requires") && lower.contains("which is missing"))
+        || lower.contains("requires any version of") {
+        let mut missing: Vec<String> = Vec::new();
+        for line in log.lines() {
+            let l = line.to_lowercase();
+            if !(l.contains("which is missing") || l.contains("requires any version of") || l.contains("requires version")) {
+                continue;
+            }
+            // "... of mod 'Fabric API' (fabric-api), which is missing!"
+            if let Some(start) = line.rfind("mod '") {
+                let rest = &line[start + 5..];
+                if let Some(end) = rest.find('\'') {
+                    let name = rest[..end].to_string();
+                    if !missing.contains(&name) && name.to_lowercase() != "minecraft" {
+                        missing.push(name);
+                    }
+                }
+            }
+        }
+        let wants_other_mc = lower.contains("of mod 'minecraft'") || lower.contains("requires version") && lower.contains("minecraft");
+        d.headline = if !missing.is_empty() {
+            format!("Ein Mod braucht einen anderen Mod, der fehlt: {}.", missing.join(", "))
+        } else if wants_other_mc {
+            "Ein Mod ist für eine andere Minecraft-Version gemacht.".into()
+        } else {
+            "Die Mods passen nicht zusammen (Fabric hat den Start abgebrochen).".into()
+        };
+        if !missing.is_empty() {
+            d.fixes.push(fix("Fehlende Abhängigkeiten automatisch installieren", "install_deps", ""));
+        }
+        if wants_other_mc {
+            d.fixes.push(fix("Mod-Versionen reparieren (passende Version für diese Minecraft-Version holen)", "update_mods", ""));
+        }
+        d.fixes.push(fix("Im Log nach „requires“ suchen: dort steht, welcher Mod was braucht.", "", ""));
+        return d;
+    }
+
+    if lower.contains("duplicate mod") || lower.contains("duplicatemodsfound") || lower.contains("mods with the same id") {
+        d.headline = "Ein Mod ist doppelt installiert.".into();
+        d.fixes.push(fix("Im Mods-Ordner die ältere Kopie löschen (gleicher Name, andere Version).", "", ""));
+        return d;
+    }
+
+    if lower.contains("outofmemoryerror") || lower.contains("java heap space") || lower.contains("gc overhead limit") {
+        d.headline = "Minecraft hatte zu wenig Arbeitsspeicher.".into();
+        d.fixes.push(fix("Arbeitsspeicher dieser Instanz erhöhen (Bearbeiten → Arbeitsspeicher, z. B. 6–8 GB)", "more_ram", ""));
+        d.fixes.push(fix("Große Shader oder Ressourcenpakete testweise ausschalten.", "", ""));
+        return d;
+    }
+
+    if lower.contains("unsupportedclassversionerror") || lower.contains("has been compiled by a more recent version of the java runtime") {
+        d.headline = "Die Java-Version passt nicht zu dieser Minecraft-Version oder einem Mod.".into();
+        d.fixes.push(fix("In den Einstellungen „Eigenes Java“ leeren, damit der Launcher das passende Java nimmt.", "", ""));
+        return d;
+    }
+
+    let graphics = ["nvoglv", "atio6axx", "ig9icd", "ig7icd", "igxelpicd", "amdvlk", "pixel format not accelerated",
+        "the driver does not appear to support opengl", "glfw error 65542", "glfw error 65543", "vulkan-1.dll"];
+    if graphics.iter().any(|g| lower.contains(g))
+        || (lower.contains("exception_access_violation") && (lower.contains("opengl") || lower.contains(".dll"))) {
+        d.headline = "Der Grafiktreiber ist abgestürzt (kein Mod-Fehler).".into();
+        d.fixes.push(fix("Grafiktreiber aktualisieren (NVIDIA, AMD oder Intel).", "drivers", ""));
+        d.fixes.push(fix("Shader ausschalten und das Spiel nicht minimieren, falls es beim Minimieren passiert.", "", ""));
+        return d;
+    }
+
+    if lower.contains("mixin apply failed") || lower.contains("mixinapplyerror") || lower.contains("invalidinjectionexception")
+        || lower.contains("mixintransformererror") || lower.contains("critical injection failure") {
+        // The mod the mixin belongs to is named in "from mod x" or in its config
+        let mut blamed = String::new();
+        for line in log.lines() {
+            if let Some(at) = line.find("from mod ") {
+                let rest = &line[at + 9..];
+                blamed = rest.split(|c: char| c == ' ' || c == ']' || c == ')' || c == ':').next().unwrap_or("").to_string();
+                if !blamed.is_empty() { break; }
+            }
+        }
+        let target = suspects.first();
+        d.headline = if !blamed.is_empty() {
+            format!("Der Mod „{}“ passt nicht zu dieser Minecraft-Version oder zu einem anderen Mod.", blamed)
+        } else {
+            "Ein Mod greift in Minecraft ein, und das passt nicht zu dieser Version oder zu einem anderen Mod.".into()
+        };
+        if let Some(s) = target {
+            d.fixes.push(fix(&format!("„{}“ deaktivieren und neu starten", s.name), "disable_mod", &s.filename));
+        }
+        d.fixes.push(fix("Alle Mods auf Updates prüfen", "update_mods", ""));
+        return d;
+    }
+
+    if lower.contains("noclassdeffounderror") || lower.contains("classnotfoundexception") || lower.contains("nosuchmethoderror")
+        || lower.contains("nosuchfielderror") {
+        d.headline = "Ein Mod sucht etwas, das es in dieser Version nicht gibt (falsche Mod-Version oder fehlende Bibliothek).".into();
+        if let Some(s) = suspects.first() {
+            d.fixes.push(fix(&format!("„{}“ deaktivieren und neu starten", s.name), "disable_mod", &s.filename));
+        }
+        d.fixes.push(fix("Mod-Versionen reparieren", "update_mods", ""));
+        d.fixes.push(fix("Fehlende Abhängigkeiten installieren", "install_deps", ""));
+        return d;
+    }
+
+    if let Some(s) = suspects.first() {
+        d.confidence = "low".into();
+        d.headline = format!("Der Absturz kommt am wahrscheinlichsten von „{}“.", s.name);
+        d.fixes.push(fix(&format!("„{}“ deaktivieren und neu starten", s.name), "disable_mod", &s.filename));
+        d.fixes.push(fix("Alle Mods auf Updates prüfen", "update_mods", ""));
+        return d;
+    }
+
+    d.confidence = "low".into();
+    d.headline = if cause.is_empty() {
+        "Das Spiel wurde beendet, ohne einen Fehler zu nennen.".into()
+    } else {
+        "Minecraft ist mit einem Fehler abgestürzt.".into()
+    };
+    d.fixes.push(fix("Den Log-Link teilen, wenn du Hilfe brauchst.", "", ""));
+    d
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn suspect(name: &str) -> Vec<Suspect> {
+        vec![Suspect { name: name.into(), filename: format!("{}.jar", name.to_lowercase()), mentions: 4 }]
+    }
+
+    #[test]
+    fn missing_dependency() {
+        let log = "Incompatible mods found!\n - Mod 'Sodium Extra' (sodium-extra) 0.6 requires any version of mod 'Sodium' (sodium), which is missing!\n";
+        let d = diagnose(log, &[]);
+        assert!(d.headline.contains("Sodium"), "{}", d.headline);
+        assert_eq!(d.fixes[0].action, "install_deps");
+    }
+
+    #[test]
+    fn memory() {
+        let d = diagnose("java.lang.OutOfMemoryError: Java heap space", &[]);
+        assert_eq!(d.fixes[0].action, "more_ram");
+    }
+
+    #[test]
+    fn driver() {
+        let d = diagnose("# EXCEPTION_ACCESS_VIOLATION (0xc0000005)\n# C  [atio6axx.dll+0x1234]", &[]);
+        assert!(d.headline.contains("Grafiktreiber"));
+    }
+
+    #[test]
+    fn mixin_names_the_mod() {
+        let log = "Caused by: org.spongepowered.asm.mixin.transformer.throwables.MixinTransformerError: An unexpected critical error was encountered\nMixin apply failed foo.mixins.json:BarMixin from mod foo -> net.minecraft.X";
+        let d = diagnose(log, &suspect("Foo"));
+        assert!(d.headline.contains("foo"), "{}", d.headline);
+        assert_eq!(d.fixes[0].action, "disable_mod");
+        assert_eq!(d.fixes[0].target, "foo.jar");
+        assert!(d.cause.contains("MixinTransformerError"));
+    }
+
+    #[test]
+    fn falls_back_to_suspect() {
+        let d = diagnose("java.lang.NullPointerException: x is null\n\tat a.b.C", &suspect("Bar"));
+        assert!(d.cause.contains("NullPointerException"));
+        assert_eq!(d.confidence, "low");
+        assert_eq!(d.fixes[0].action, "disable_mod");
     }
 }
