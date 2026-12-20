@@ -1,5 +1,12 @@
 /* Space Client launcher — light and modern. */
 
+/* Inter, bundled (SIL Open Font License, fonts/OFL.txt): the brand typeface, the same as in game */
+@font-face { font-family: "Inter"; font-style: normal; font-weight: 400; font-display: swap; src: url("fonts/Inter-Regular.woff2") format("woff2"); }
+@font-face { font-family: "Inter"; font-style: normal; font-weight: 500; font-display: swap; src: url("fonts/Inter-Medium.woff2") format("woff2"); }
+@font-face { font-family: "Inter"; font-style: normal; font-weight: 600; font-display: swap; src: url("fonts/Inter-SemiBold.woff2") format("woff2"); }
+@font-face { font-family: "Inter"; font-style: normal; font-weight: 700; font-display: swap; src: url("fonts/Inter-Bold.woff2") format("woff2"); }
+@font-face { font-family: "Inter"; font-style: normal; font-weight: 800 900; font-display: swap; src: url("fonts/Inter-ExtraBold.woff2") format("woff2"); }
+
 :root {
   color-scheme: light;
   --bg: #f3f4f8;
@@ -34,6 +41,16 @@
   --stage: linear-gradient(180deg, #eef0ff, #faf5ff);
   --scroll: #d4d7e2;
   --toast: #12131a;
+  /* the starfield backdrop (space.js) */
+  --space: radial-gradient(1400px 900px at 50% 115%, #dcd6ff 0%, #ecebfb 50%, #f5f6fb 100%);
+  --star: 79,70,229;
+  --star-alpha: 0.45;
+  --glow-1: rgba(124, 92, 255, 0.30);
+  --glow-2: rgba(217, 70, 239, 0.16);
+  --console-bg: #f1f2f8;
+  --console-ink: #2b2e3d;
+  --console-err: #c81e1e;
+  --console-info: #4f46e5;
   font-family: "Inter", "Segoe UI Variable", "Segoe UI", system-ui, -apple-system, sans-serif;
 }
 
@@ -67,6 +84,15 @@
   --stage: linear-gradient(180deg, #1c1b3a, #241a35);
   --scroll: #2e3142;
   --toast: #2a2d40;
+  --space: radial-gradient(1400px 900px at 50% 120%, #1c1650 0%, #0b0a1c 55%, #06070c 100%);
+  --star: 255,255,255;
+  --star-alpha: 0.85;
+  --glow-1: rgba(91, 60, 255, 0.50);
+  --glow-2: rgba(192, 56, 154, 0.26);
+  --console-bg: #0b0c16;
+  --console-ink: #d7d9ea;
+  --console-err: #fca5a5;
+  --console-info: #a5b4fc;
 }
 :root[data-theme="dark"] .hero { box-shadow: 0 20px 50px rgba(0, 0, 0, 0.45); }
 :root[data-theme="dark"] .hero .btn.big { background: #fff; color: #4f46e5; }
@@ -85,7 +111,16 @@ p { margin: 0; line-height: 1.55; }
 
 /* ------------------------------------------------------------------ shell */
 
-.shell { display: grid; grid-template-rows: 64px 1fr; height: 100vh; }
+.shell { display: grid; grid-template-rows: 64px 1fr; height: 100vh; position: relative; z-index: 1; }
+
+/* The trailer's backdrop: a deep gradient, two slow glows and drifting stars */
+#space { position: fixed; inset: 0; z-index: 0; overflow: hidden; background: var(--space); display: none; pointer-events: none; }
+:root.space #space { display: block; }
+:root.space body { background: transparent; }
+:root.space .topbar { background: color-mix(in srgb, var(--topbar) 78%, transparent); }
+#space canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.space-glow { position: absolute; left: 0; top: 0; width: 62vmax; height: 62vmax; margin: -31vmax 0 0 -31vmax; border-radius: 50%; filter: blur(110px); background: var(--glow-1); will-change: transform; }
+#space-g2 { width: 48vmax; height: 48vmax; margin: -24vmax 0 0 -24vmax; background: var(--glow-2); }
 
 .topbar {
   display: grid;
@@ -359,9 +394,9 @@ button.chip.on { background: var(--brand); color: #fff; border-color: transparen
 
 .banner { display: flex; align-items: center; gap: 12px; padding: 12px 16px; border-radius: 16px; background: var(--brand-soft); color: var(--brand); font-weight: 600; margin-bottom: 18px; }
 .banner.warn { background: var(--warn-soft); color: var(--warn); }
-.console { height: 52vh; overflow: auto; background: #0f1020; color: #d7d9ea; border-radius: 14px; padding: 12px; font: 12px/1.5 ui-monospace, "Cascadia Code", Consolas, monospace; white-space: pre-wrap; word-break: break-all; }
-.console .err { color: #fca5a5; }
-.console .info { color: #a5b4fc; }
+.console { height: 52vh; overflow: auto; background: var(--console-bg); color: var(--console-ink); border: 1px solid var(--line); border-radius: 14px; padding: 12px; font: 12px/1.5 ui-monospace, "Cascadia Code", Consolas, monospace; white-space: pre-wrap; word-break: break-all; }
+.console .err { color: var(--console-err); }
+.console .info { color: var(--console-info); }
 .check-list { display: flex; flex-direction: column; gap: 2px; max-height: 46vh; overflow: auto; border: 1px solid var(--line); border-radius: 14px; padding: 6px; }
 .check-item { display: flex; align-items: center; gap: 10px; padding: 7px 8px; border-radius: 9px; cursor: pointer; }
 .check-item:hover { background: var(--soft); }

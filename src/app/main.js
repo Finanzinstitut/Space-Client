@@ -4,6 +4,7 @@ import {
   invoke, clear, put, applyTheme, listen, h, icon, tr, setLang, store, go, route, menu, head, toast, fail, $,
   reloadAccounts, reloadInstances, dialog,
 } from "./core.js";
+import { setSpace } from "./space.js";
 import {
   pushLog, onGameExit, pollRunning, showProgress, switchAccount, installUpdate,
 } from "./actions.js";
@@ -140,7 +141,8 @@ async function init() {
     store.config = await invoke("get_config");
     setLang(store.config.language);
     applyTheme(store.config.theme);
-  } catch (e) { fail(e); }
+    setSpace(store.config.bg_animation !== false);
+  } catch (e) { fail(e); setSpace(true); }
   renderNav();
   await Promise.all([
     reloadAccounts().catch(fail),

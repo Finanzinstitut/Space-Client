@@ -3,6 +3,7 @@
 import {
   invoke, clear, put, applyTheme, themeSetting, segmented, h, icon, tr, store, setLang, fail, toast, toggle, pickFile, sorted, openUrl, go,
 } from "../core.js";
+import { setSpace } from "../space.js";
 import { installUpdate } from "../actions.js";
 
 const SECTIONS = [
@@ -59,6 +60,11 @@ function general(body) {
       segmented([{ value: "light", label: tr("Hell", "Light") }, { value: "dark", label: tr("Dunkel", "Dark") }, { value: "system", label: "System" }], themeSetting(), async (v) => {
         applyTheme(v);
         try { store.config = (await invoke("set_appearance", { theme: v, bgAnimation: store.config.bg_animation !== false })) || store.config; } catch (e) { fail(e); }
+      })),
+    row(tr("Weltraum-Hintergrund", "Space backdrop"), tr("Sterne und sanftes Leuchten hinter allen Seiten, passend zu Hell und Dunkel.", "Stars and a soft glow behind every page, in light and dark."),
+      toggle(store.config.bg_animation !== false, async (on) => {
+        setSpace(on);
+        try { store.config = (await invoke("set_appearance", { theme: themeSetting(), bgAnimation: on })) || store.config; } catch (e) { fail(e); }
       })),
     row(tr("Nach Updates suchen", "Check for updates"), tr("Beim Start nach einer neuen Launcher-Version schauen.", "Look for a new launcher version at start."), sw("check_updates")),
     row(tr("Figur bewegen", "Animate the figure"), tr("Die Skin-Figur auf der Startseite dreht sich langsam.", "The skin figure on the home page turns slowly."), swDefaultOn("home_motion")),
