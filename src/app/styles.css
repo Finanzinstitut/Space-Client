@@ -318,6 +318,7 @@ button.chip.on { background: var(--brand); color: #fff; border-color: transparen
 .pack { padding: 18px; border-radius: 18px; color: #fff; background: linear-gradient(135deg, #0ea5e9, #6366f1); box-shadow: var(--shadow); text-align: left; border: 0; display: flex; flex-direction: column; gap: 6px; min-height: 110px; }
 .pack:nth-child(2) { background: linear-gradient(135deg, #f43f5e, #a855f7); }
 .pack:nth-child(3) { background: linear-gradient(135deg, #10b981, #0ea5e9); }
+.pack.strengthsmp { background: linear-gradient(135deg, #f97316, #dc2626 55%, #7f1d1d); }
 .pack strong { font-size: 15px; }
 .pack small { opacity: 0.85; }
 .pack.off { filter: grayscale(0.8); opacity: 0.6; }

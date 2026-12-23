@@ -2,7 +2,9 @@
 
 import {
   invoke, clear, put, h, icon, tr, store, sorted, loaderName, fmtNum, fail, toast, empty, segmented, dialog, field, select,
+  reloadInstances,
 } from "../core.js";
+import { install } from "../actions.js";
 import { selectedInstance } from "./home.js";
 
 const CATEGORIES = {
@@ -13,11 +15,17 @@ const CATEGORIES = {
 const TYPES = [["mod", "Mods", "Mods"], ["resourcepack", "Ressourcenpakete", "Resource packs"], ["shader", "Shader", "Shaders"]];
 
 const BUNDLES = [
+  { id: "strengthsmp", title: "Strength SMP Mod Pack", text: () => tr("Performance-Mods für den Strength SMP: mehr FPS, sonst ändert sich nichts am Spiel.", "Performance mods for the Strength SMP: more FPS, nothing else about the game changes."), credits: () => tr("die Entwickler der Mods, geladen von Modrinth", "the mods' authors, downloaded from Modrinth"),
+    fresh: { name: "Strength SMP", mc: "26.3", loader: "fabric" } },
   { id: "umbaria", title: "Custom PvP Ressourcenpack", text: () => tr("Ein Ressourcenpaket für PvP.", "A resource pack for PvP."), credits: "real_Umbaria",
     warning: () => tr("Muss im Spiel unter Optionen → Ressourcenpakete aktiviert werden.", "Has to be turned on in game under Options → Resource packs.") },
   { id: "finanzinstitut", title: "Finanzinstitut's best creations", text: () => tr("Alle Mods von Finanzinstitut auf einmal.", "Every mod made by Finanzinstitut at once."), credits: "Finanzinstitut" },
   { id: "doktorsam", title: "DoktorSam's PvP textures", text: () => tr("Alle Ressourcenpakete von DoktorSam.", "All of DoktorSam's resource packs."), credits: "DoktorSam", blocked: "Currently not available" },
 ];
+
+const creditsOf = (b) => (typeof b.credits === "function" ? b.credits() : b.credits);
+const packButton = (b) => h(`button.pack.${b.id}${b.blocked ? ".off" : ""}`, { onclick: () => bundleDialog(b) },
+  h("strong", b.title), h("small", b.text()), h("small", { style: { marginTop: "auto" } }, "Credits: " + creditsOf(b)));
 
 const state = { source: "modrinth", type: "mod", query: "", cats: [], instance: null };
 
@@ -31,7 +39,10 @@ export function renderDiscover(view, param) {
 
   if (!store.instances.length) {
     put(page, h("div.page-head", h("div", h("h1", tr("Entdecken", "Discover")))),
-      h("div.card", empty("compass", tr("Erst eine Instanz anlegen", "Create an instance first"), tr("Mods, Shader und Pakete landen immer in einer Instanz.", "Mods, shaders and packs always go into an instance."))));
+      h("div.card", empty("compass", tr("Erst eine Instanz anlegen", "Create an instance first"), tr("Mods, Shader und Pakete landen immer in einer Instanz.", "Mods, shaders and packs always go into an instance."))),
+      // The one that brings its own instance works without any
+      h("div.section-title", tr("Pakete", "Bundles")),
+      h("div.packs", BUNDLES.filter((b) => b.fresh).map(packButton)));
     return;
   }
 
@@ -64,8 +75,7 @@ export function renderDiscover(view, param) {
       h("div", h("h1", tr("Entdecken", "Discover")), h("p", tr("Mods, Ressourcenpakete und Shader – direkt in deine Instanz.", "Mods, resource packs and shaders – straight into your instance."))),
       h("div.field", h("span.field-label", tr("Installieren in", "Install into")), target)),
     h("div.section-title", { style: { marginTop: 0 } }, tr("Pakete", "Bundles")),
-    h("div.packs", BUNDLES.map((b) => h(`button.pack${b.blocked ? ".off" : ""}`, { onclick: () => bundleDialog(b) },
-      h("strong", b.title), h("small", b.text()), h("small", { style: { marginTop: "auto" } }, "Credits: " + b.credits)))),
+    h("div.packs", BUNDLES.map(packButton)),
     h("div.section-title", tr("Suche", "Search")),
     h("div.spread", { style: { marginBottom: "12px" } },
       segmented(TYPES.map(([value, de, en]) => ({ value, label: tr(de, en) })), state.type, (v) => { state.type = v; state.cats = []; drawCats(); search(); }),
@@ -162,14 +172,33 @@ export function renderDiscover(view, param) {
   search();
 }
 
+const NEW = "+new";
+
 function bundleDialog(b) {
-  const pick = select(sorted(store.instances).map((i) => ({ value: i.id, label: `${i.name} · ${i.mc_version} ${loaderName(i.loader)}` })), state.instance);
+  const options = sorted(store.instances).map((i) => ({ value: i.id, label: `${i.name} · ${i.mc_version} ${loaderName(i.loader)}` }));
+  if (b.fresh) options.unshift({ value: NEW, label: tr(`Neue Instanz anlegen · ${b.fresh.mc} ${loaderName(b.fresh.loader)}`, `Create a new instance · ${b.fresh.mc} ${loaderName(b.fresh.loader)}`) });
+  const current = store.instances.find((i) => i.id === state.instance);
+  const usable = current && (!b.fresh || ["fabric", "quilt"].includes(current.loader));
+  const pick = select(options, usable ? current.id : options[0]?.value);
   const items = h("div.list");
   const status = h("p.small");
   const btn = h("button.btn.primary", { onclick: async () => {
-    btn.disabled = true;
-    status.textContent = tr("Installiere …", "Installing …");
+    btn.disabled = pick.disabled = true;
+    status.style.color = "";
     try {
+      if (pick.value === NEW) {
+        status.textContent = tr("Lege die Instanz an und lade Minecraft …", "Creating the instance and downloading Minecraft …");
+        const inst = await invoke("create_instance", {
+          name: b.fresh.name, mcVersion: b.fresh.mc, loaderName: b.fresh.loader, loaderVersion: "",
+          ramMb: store.config?.max_ram_mb ?? 4096, parentPath: "", installClientMod: true, installMineos: false,
+        });
+        await reloadInstances();
+        // Picked from here on: a second press must not make a second instance
+        pick.appendChild(h("option", { value: inst.id }, `${inst.name} · ${inst.mc_version} ${loaderName(inst.loader)}`));
+        pick.value = state.instance = inst.id;
+        if (!(await install(inst))) throw tr("Die Instanz ist angelegt, aber Minecraft ließ sich nicht laden. Versuch es nochmal.", "The instance exists, but Minecraft could not be downloaded. Try again.");
+      }
+      status.textContent = tr("Installiere …", "Installing …");
       const r = await invoke("install_bundle", { instanceId: pick.value, bundle: b.id });
       clear(items, ...r.items.map((it) => h("div.list-item", h("div.grow", h("div.title", it.name), it.outcome !== "installed" ? h("div.sub", it.detail || it.outcome) : null),
         h(`span.chip.${it.outcome === "installed" ? "ok" : "warn"}`, it.outcome === "installed" ? tr("installiert", "installed") : it.outcome))));
@@ -177,11 +206,12 @@ function bundleDialog(b) {
       status.textContent = failed ? tr(`${r.installed} von ${r.items.length} installiert.`, `${r.installed} of ${r.items.length} installed.`) : tr("Fertig, alles installiert.", "Done, everything installed.");
       status.style.color = failed ? "var(--warn)" : "var(--ok)";
     } catch (e) { status.textContent = String(e); status.style.color = "var(--bad)"; }
+    pick.disabled = false;
     await check(false);
   } }, icon("download", 16), tr("Installieren", "Install"));
   const check = async (list = true) => {
     try {
-      const info = await invoke("bundle_info", { bundle: b.id, instanceId: pick.value || "" });
+      const info = await invoke("bundle_info", { bundle: b.id, instanceId: pick.value === NEW ? "" : pick.value || "" });
       if (list) clear(items, ...info.items.map((n) => h("div.list-item", h("div.grow.title", n))));
       btn.disabled = !!info.blocked;
       if (info.blocked) { status.textContent = info.blocked; status.style.color = "var(--warn)"; }
@@ -193,7 +223,7 @@ function bundleDialog(b) {
     b.warning ? h("div.banner.warn", b.warning()) : null,
     b.blocked ? null : field(tr("Instanz", "Instance"), pick),
     items, status,
-    h("p.small.muted", "Credits: " + b.credits),
+    h("p.small.muted", "Credits: " + creditsOf(b)),
   ], [h("button.btn.ghost", { onclick: () => d.close() }, tr("Schließen", "Close")), btn], { wide: true });
   check();
 }

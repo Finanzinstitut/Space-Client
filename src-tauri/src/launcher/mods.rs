@@ -467,6 +467,16 @@ async fn queue_dependencies(
     }
 }
 
+/// The id Modrinth files a version under, which a request by slug does not know.
+fn real_project_id(version: &serde_json::Value, wanted: &str) -> String {
+    version
+        .get("project_id")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+        .unwrap_or(wanted)
+        .to_string()
+}
+
 /// Installs a set of projects together with the full transitive closure of
 /// their required dependencies.
 ///
@@ -528,6 +538,28 @@ async fn install_graph(
             },
         };
 
+        // Asked for by its slug ("cosmetica"), a project used to be filed under
+        // the slug, so the same mod wanted by its id - from the search, or as
+        // somebody's dependency - was installed a second time. The id Modrinth
+        // answers with is the one that counts.
+        let wanted = pid;
+        let pid = real_project_id(&version, &wanted);
+        let mut existing = existing;
+        if pid != wanted {
+            if !visited.insert(pid.clone()) {
+                continue;
+            }
+            if existing.is_none() {
+                existing = manifest.iter().find(|m| m.project_id == pid).cloned();
+                let there = existing.as_ref().is_some_and(|e| {
+                    resolve_on_disk(&inst.content_dir(&e.project_type), &e.filename).is_some()
+                });
+                if there {
+                    continue;
+                }
+            }
+        }
+
         emit_progress(app, InstallProgress {
             stage: "mods".into(),
             current: installed_now.len() as u64,
@@ -552,7 +584,7 @@ async fn install_graph(
                     std::fs::remove_file(path).ok();
                 }
             }
-            manifest.retain(|m| m.project_id != pid);
+            manifest.retain(|m| m.project_id != pid && m.project_id != wanted);
         }
 
         manifest.push(entry.clone());
@@ -631,9 +663,11 @@ pub async fn install_specific_version(
         file: String::new(),
     });
 
+    // The root is installed first, whatever name it was asked for by
+    let at = installed_now.iter().position(|m| m.project_id == project_id).unwrap_or(0);
     installed_now
         .into_iter()
-        .find(|m| m.project_id == project_id)
+        .nth(at)
         .ok_or_else(|| anyhow::anyhow!("This version could not be installed"))
 }
 
