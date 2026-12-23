@@ -76,6 +76,83 @@ const HOST: &str = "https://finanzinstitut.github.io/space-client-website/downlo
 
 pub const BUNDLES: &[Bundle] = &[
     Bundle {
+        id: "strengthsmp",
+        blocked: None,
+        // Reine Leistungs-Mods, von Modrinth geladen und nicht hier
+        // abgelegt. Welche Minecraft-Version passt, weiss Modrinth selbst;
+        // fehlt ein Mod fuer eine Version, sagt der Eintrag das und der
+        // Rest wird trotzdem installiert.
+        requires_mc: &[],
+        requires_loader: &["fabric", "quilt"],
+        // Projekt-Kennungen statt Kuerzel: so erkennt der Launcher einen
+        // Mod wieder, den jemand schon ueber die Suche installiert hat.
+        items: &[
+            Item {
+                name: "Sodium",
+                source: Source::Modrinth,
+                id: "AANobbMI",
+                project_type: "mod",
+                mc_versions: &[],
+            },
+            Item {
+                name: "Lithium",
+                source: Source::Modrinth,
+                id: "gvQqBUqZ",
+                project_type: "mod",
+                mc_versions: &[],
+            },
+            Item {
+                name: "FerriteCore",
+                source: Source::Modrinth,
+                id: "uXXizFIs",
+                project_type: "mod",
+                mc_versions: &[],
+            },
+            Item {
+                name: "ImmediatelyFast",
+                source: Source::Modrinth,
+                id: "5ZwdcRci",
+                project_type: "mod",
+                mc_versions: &[],
+            },
+            Item {
+                name: "Entity Culling",
+                source: Source::Modrinth,
+                id: "NNAgCjsB",
+                project_type: "mod",
+                mc_versions: &[],
+            },
+            Item {
+                name: "BadOptimizations",
+                source: Source::Modrinth,
+                id: "g96Z4WVZ",
+                project_type: "mod",
+                mc_versions: &[],
+            },
+            Item {
+                name: "More Culling",
+                source: Source::Modrinth,
+                id: "51shyZVL",
+                project_type: "mod",
+                mc_versions: &[],
+            },
+            Item {
+                name: "Dynamic FPS",
+                source: Source::Modrinth,
+                id: "LQ3K71Q1",
+                project_type: "mod",
+                mc_versions: &[],
+            },
+            Item {
+                name: "Krypton",
+                source: Source::Modrinth,
+                id: "fQEb0iXm",
+                project_type: "mod",
+                mc_versions: &[],
+            },
+        ],
+    },
+    Bundle {
         id: "umbaria",
         blocked: None,
         // Ein Ressourcenpaket braucht keinen Loader, und ein falsches Format
@@ -510,6 +587,18 @@ mod gate_tests {
         assert!(fits(best(), &instance("26.2", "vanilla")).is_err());
         assert!(fits(best(), &instance("26.2", "forge")).is_err());
         assert!(fits(best(), &instance("26.2", "quilt")).is_err());
+    }
+
+    #[test]
+    fn the_strength_pack_goes_into_any_fabric_or_quilt_instance() {
+        let pack = BUNDLES.iter().find(|b| b.id == "strengthsmp").unwrap();
+        for mc in ["1.21.11", "26.3", "26.4.1"] {
+            assert!(fits(pack, &instance(mc, "fabric")).is_ok());
+            assert!(fits(pack, &instance(mc, "quilt")).is_ok());
+        }
+        let err = fits(pack, &instance("26.3", "vanilla")).unwrap_err();
+        assert!(err.contains("Fabric"), "{}", err);
+        assert!(fits(pack, &instance("26.3", "neoforge")).is_err());
     }
 
     #[test]
